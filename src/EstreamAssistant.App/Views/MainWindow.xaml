@@ -201,7 +201,7 @@
                                                 ToolTip="Pick a receipt or invoice photo or PDF" />
                                         <Button DockPanel.Dock="Right" Content="Show receipt" Command="{Binding ToggleReceiptCommand}" Padding="10,2" MinHeight="28" FontSize="13"
                                                 Visibility="{Binding CanShowReceipt, Converter={StaticResource Visible}}" Margin="0,0,6,0" />
-                                        <TextBlock x:Name="DropText" Text="Drop a receipt photo or PDF here, or paste it (Ctrl+V)" TextWrapping="Wrap"
+                                        <TextBlock x:Name="DropText" Text="Drop a receipt photo, PDF or CSV here, or paste it (Ctrl+V)" TextWrapping="Wrap"
                                                    Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
                                     </DockPanel>
                                 </Border>

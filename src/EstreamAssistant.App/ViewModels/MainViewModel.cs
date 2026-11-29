@@ -761,6 +761,11 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
         Add(FeedKind.Owner, $"{choice.Number}. {choice.Label}");
+        if (choice.Run is { } run)
+        {
+            await run();
+            return;
+        }
         if (choice.Upc is long upc)
             await LookupUpcAsync(upc.ToString(CultureInfo.InvariantCulture), fromScan: false);
         FocusScanBoxRequested?.Invoke(this, EventArgs.Empty);

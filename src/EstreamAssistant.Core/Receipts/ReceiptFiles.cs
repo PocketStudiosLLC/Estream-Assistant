@@ -86,6 +86,9 @@ public sealed class ReceiptIngest(IImageShrinker shrinker)
     public static bool HasAcceptedExtension(string path) =>
         Extensions.Contains(Path.GetExtension(path).ToLowerInvariant());
 
+    /// <summary>A photo, a PDF, or a CSV (receipt lines or a price list, read by the app itself).</summary>
+    public static bool IsReceiptFile(string path) => HasAcceptedExtension(path) || CsvReceipts.IsCsv(path);
+
     /// <summary>The media type from the file's first bytes, or null if it isn't an accepted type.</summary>
     public static string? Sniff(ReadOnlySpan<byte> b)
     {
@@ -231,7 +234,7 @@ public sealed class ReceiptFolder : IDisposable
     {
         if (!Directory.Exists(Inbox)) return [];
         return Directory.EnumerateFiles(Inbox)
-            .Where(ReceiptIngest.HasAcceptedExtension)
+            .Where(ReceiptIngest.IsReceiptFile)
             .OrderBy(File.GetLastWriteTimeUtc)
             .ToList();
     }
@@ -251,7 +254,7 @@ public sealed class ReceiptFolder : IDisposable
 
     private async Task SettleAsync(string path)
     {
-        if (!ReceiptIngest.HasAcceptedExtension(path)) return;
+        if (!ReceiptIngest.IsReceiptFile(path)) return;
         lock (_seen) if (!_seen.Add(path)) return;
         try
         {

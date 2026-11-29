@@ -420,8 +420,8 @@ public sealed class ToolExecutor
             ? Receipts.ReceiptNames.ParseDate(dv.GetString(), DateOnly.FromDateTime(DateTime.Today)) : null;
         var rows = Get(input, "lines");
         if (rows.ValueKind != JsonValueKind.Array) throw new ToolInputException("'lines' must be a list.");
-        if (rows.GetArrayLength() is 0 or > Receipts.ReceiptSession.MaxLines)
-            throw new ToolInputException($"Send 1 to {Receipts.ReceiptSession.MaxLines} lines.");
+        if (rows.GetArrayLength() is 0 or > Receipts.ReceiptSession.MaxLinesPerCall)
+            throw new ToolInputException($"Send 1 to {Receipts.ReceiptSession.MaxLinesPerCall} lines.");
         var inputs = new List<Receipts.ReceiptLineInput>();
         var seen = new HashSet<int>();
         foreach (var r in rows.EnumerateArray())

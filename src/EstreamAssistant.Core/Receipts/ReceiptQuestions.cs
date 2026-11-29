@@ -89,7 +89,8 @@ public static class ReceiptQuestions
     /// <summary>The question for one row, or null when the row is ready, left out, or can't go on a sheet anyway (inactive).</summary>
     public static ReceiptQuestion? For(ReceiptLine l)
     {
-        if (l.Input.Skipped || l.Status == ReceiptLineStatus.Inactive) return null;
+        // A price list row never goes on a stock sheet, so there's nothing to ask.
+        if (l.Input.Skipped || l.Input.PriceOnly || l.Status == ReceiptLineStatus.Inactive) return null;
         var row = $"row {l.Number} on the receipt";
         var printed = Quote(l.Input.Text);
         switch (l.Status)
@@ -113,6 +114,9 @@ public static class ReceiptQuestions
             return l.Qty is > 0
                 ? new(l.Number, QuestionKind.Units, $"How many units came in for {row}: {name}?",
                     $"eStream doesn't say how many are in a case of {item.Description}, so the app can't work out the units.")
+                : l.Input.SharedQty is { } shared
+                ? new(l.Number, QuestionKind.Quantity, $"How many came in for {row}: {name}?",
+                    $"The receipt has {N(shared)} for this row and the rows next to it together. Type how many of this one.")
                 : new(l.Number, QuestionKind.Quantity, $"How many came in for {row}: {name}? Type the quantity on the receipt.",
                     "No quantity was read for this row.");
         }

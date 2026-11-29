@@ -22,6 +22,8 @@ public sealed class AppPaths
     public string SavedReceiptsFolder => Path.Combine(Root, "receipts");
     /// <summary>Items the owner picked for receipt codes (by store), so the next receipt matches them.</summary>
     public string RememberedPicksFile => Path.Combine(Root, "receipt-picks.json");
+    /// <summary>The owner's receipt short words ("CHSE = CHEESE"), added to the built-in list.</summary>
+    public string ReceiptAbbreviationsFile => Path.Combine(Root, "receipt-abbreviations.txt");
 
     /// <summary>One cache file per data source so mock and real names never mix.</summary>
     public string NameCacheFile(DataSourceKind source) =>

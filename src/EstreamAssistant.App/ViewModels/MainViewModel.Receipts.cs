@@ -121,6 +121,12 @@ public sealed partial class MainViewModel
         if (_ingest is null) return;
         foreach (var path in paths)
         {
+            if (CsvReceipts.IsCsv(path))
+            {
+                var o = origin == ReceiptOrigin.File && _receiptFolder is not null && IsInFolder(path, _receiptFolder.Inbox) ? ReceiptOrigin.Inbox : origin;
+                await ImportCsvAsync(path, o);
+                continue;
+            }
             if (Attachments.Any(a => string.Equals(a.File.SourcePath, path, StringComparison.OrdinalIgnoreCase))) continue;
             if (Attachments.Count >= ClaudeChatService.MaxAttachments)
             {
@@ -148,6 +154,104 @@ public sealed partial class MainViewModel
         }
         FocusChatBoxRequested?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>
+    /// A CSV of receipt lines or a price list: read by the app (no Claude, no pictures). One receipt opens in the
+    /// receipt table; a file with several asks which one. A CSV from the Receipts folder moves to Receipts\Done once
+    /// read (add it again from there for its other receipts).
+    /// </summary>
+    private async Task ImportCsvAsync(string path, ReceiptOrigin origin)
+    {
+        var name = Path.GetFileName(path);
+        CsvImport import;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) { Add(FeedKind.Error, $"{name} isn't there any more."); return; }
+            if (info.Length > CsvReceipts.MaxBytes) { Add(FeedKind.Error, $"{name} is too big ({info.Length / 1024 / 1024} MB)."); return; }
+            var text = await File.ReadAllTextAsync(path);
+            import = CsvReceipts.Read(text, name);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Error($"Reading CSV {path} failed", ex);
+            Add(FeedKind.Error, $"Couldn't open {name}. Is it open in Excel? Close it there and try again.");
+            return;
+        }
+        if (import.Problem is { } problem) { Add(FeedKind.Error, problem); return; }
+        if (import.Documents.Count == 0) { Add(FeedKind.Error, $"{name} has no receipt lines or prices in it."); return; }
+
+        if (origin == ReceiptOrigin.Inbox && _receiptFolder is not null)
+        {
+            try { _receiptFolder.MarkHandled(new ReceiptFile(name, "text/csv", [], ReceiptOrigin.Inbox, path), DateTime.Now); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log.Error($"Filing CSV {path} failed", ex); }
+        }
+
+        if (import.Documents.Count == 1)
+        {
+            await OpenCsvDocumentAsync(import.Documents[0]);
+            return;
+        }
+        var opened = _savedReceipts?.All.Select(r => r.Source).ToHashSet(StringComparer.Ordinal) ?? [];
+        var choices = import.Documents.Select((d, i) => new FeedChoice(i + 1, d.Title,
+            d.Summary + (opened.Contains(d.Source) ? " · opened before" : ""), null, Run: () => OpenCsvDocumentAsync(d))).ToList();
+        _activeChoices = choices;
+        Add(FeedKind.App, $"{name} has {import.Documents.Count} receipts. Which one?", choices);
+    }
+
+    /// <summary>One receipt or price list from a CSV into the receipt table.</summary>
+    private async Task OpenCsvDocumentAsync(CsvDocument doc)
+    {
+        if (_receipt is null) return;
+        if (_receipt.IsOpen)
+        {
+            Add(FeedKind.Error, "A receipt is already open. Finish it or press Save for later, then add the CSV again.");
+            return;
+        }
+        if (doc.Lines.Count > ReceiptSession.MaxLines)
+        {
+            Add(FeedKind.Error, $"{doc.Title} has {doc.Lines.Count} lines. At most {ReceiptSession.MaxLines} fit in the receipt table.");
+            return;
+        }
+        IsBusy = true;
+        try
+        {
+            _receipt.SetInfo(doc.Store, doc.Date);
+            await Task.Run(() => _receipt.SetLinesAsync(doc.Source, doc.Lines));
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Opening {doc.Source} failed", ex);
+            _receipt.Finish();
+            Add(FeedKind.Error, "Couldn't match the lines to eStream items. Is the database there? Try again in a moment.");
+            return;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+        ShowReceipt = true;
+
+        var lines = _receipt.Lines;
+        var text = doc.Kind == CsvDocumentKind.PriceList
+            ? $"Opened the {doc.Title} price list: {lines.Count} items. New costs only, nothing is received."
+              + (doc.Date is { } d && d > DateOnly.FromDateTime(DateTime.Today) ? $" The new costs start {d.ToString("MMM d, yyyy", Ca)}: stage them on that day." : "")
+            : $"Opened {doc.Title} from the CSV: {lines.Count} items.";
+        if (doc.LeftOut.Count > 0 && doc.Kind == CsvDocumentKind.Receipt)
+            text += $" Left out {doc.LeftOut.Count} deposit, fee, tax and discount rows.";
+        else if (doc.LeftOut.Count > 0)
+            text += $" Left out {doc.LeftOut.Count} rows with no new price.";
+        if (doc.Discounts < 0)
+            text += $" Discounts ({doc.Discounts.ToString("C2", Ca)}) aren't taken off the costs.";
+        if (lines.Any(l => l.Input.SharedQty is not null))
+            text += " Some rows share one count (\"23 @ 4.29\" for several flavours): type how many of each came in.";
+        Add(FeedKind.App, text);
+        _chat.AddContextNote($"[owner opened a CSV in the receipt table] {doc.Source}: {doc.Title}, {lines.Count} lines read by the app " +
+            $"(no pictures; the lines are in the receipt table). {(doc.Kind == CsvDocumentKind.PriceList ? "A price list: new unit costs only, no stock. " : "")}" +
+            (doc.LeftOut.Count > 0 ? "Left out: " + string.Join("; ", doc.LeftOut.Take(40)) + (doc.LeftOut.Count > 40 ? "; …" : "") : ""));
+    }
+
+    private static readonly System.Globalization.CultureInfo Ca = System.Globalization.CultureInfo.GetCultureInfo("en-CA");
 
     /// <summary>Ctrl+V with a picture on the clipboard (PNG bytes).</summary>
     public void AttachPasted(byte[] png)
@@ -275,7 +379,8 @@ public sealed partial class MainViewModel
     private void FinishReceipt()
     {
         if (_receipt is null || _receiptFolder is null) return;
-        if (!Confirm("Finish receipt", "Close this receipt and move it to Receipts\\Done?\n\nPending changes stay in the list."))
+        var where = _receipt.Files.Count > 0 ? " and move it to Receipts\\Done" : "";
+        if (!Confirm("Finish receipt", $"Close this receipt{where}?\n\nPending changes stay in the list."))
             return;
         var moved = new List<string>();
         // Its lines are kept (a few KB, no pictures) so Claude can answer price questions later (search_receipts).
@@ -294,6 +399,7 @@ public sealed partial class MainViewModel
             }
         }
         if (moved.Count > 0) Add(FeedKind.App, $"Receipt finished and filed in Receipts\\Done: {string.Join(", ", moved)}.");
+        else if (files.Count == 0) Add(FeedKind.App, "Receipt finished.");
         _chat.AddContextNote("[receipt finished by the owner] The receipt table is closed.");
     }
 

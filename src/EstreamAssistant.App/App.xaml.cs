@@ -100,7 +100,12 @@ public partial class App : Application
             : new MockStockSheetExecutor(repo);
         var counts = new StockCounts(lookup, sheetExecutor, () => settings.ProtectedSheets, paths.Root, _log);
         var remembered = new RememberedPicks(paths.RememberedPicksFile, _log);
-        var receipt = new ReceiptSession(lookup, () => settings.PriceEndings) { Remembered = remembered };
+        var abbreviations = ReceiptAbbreviations.Load(paths.ReceiptAbbreviationsFile, _log);
+        var receipt = new ReceiptSession(lookup, () => settings.PriceEndings)
+        {
+            Remembered = remembered,
+            Abbreviations = abbreviations,
+        };
         // F5.1/F5.8: the engine's Receipts folder on the store PC; a private one on the dev PC.
         var receiptInbox = Directory.Exists(settings.EngineFolder)
             ? Path.Combine(settings.EngineFolder, "Receipts")
@@ -128,6 +133,7 @@ public partial class App : Application
             PendingReceipts = new PendingReceiptsViewModel(savedReceipts, lookup, counts, receiptFolder, _log, () => settings.PriceEndings)
             {
                 Remembered = remembered,
+                Abbreviations = abbreviations,
                 ReadText = DemoOcr() ?? (pictures => ReceiptOcr.ReadAsync(pictures, (m, ex) => _log.Error(m, ex))),
             },
         };

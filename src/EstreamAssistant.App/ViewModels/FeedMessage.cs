@@ -25,8 +25,9 @@ public enum FeedKind
 /// A numbered choice shown as a button (never guess the item).
 /// <paramref name="ForClaude"/>: the choice came from Claude's reply, so picking it
 /// answers Claude instead of doing a local lookup.
+/// <paramref name="Run"/>: what the app does itself when it's picked (e.g. open one receipt of a CSV).
 /// </summary>
-public sealed record FeedChoice(int Number, string Label, string Detail, long? Upc, bool ForClaude = false);
+public sealed record FeedChoice(int Number, string Label, string Detail, long? Upc, bool ForClaude = false, Func<Task>? Run = null);
 
 /// <summary>One message in the chat/activity feed. Assistant messages fill in while streaming.</summary>
 public sealed partial class FeedMessage : ObservableObject

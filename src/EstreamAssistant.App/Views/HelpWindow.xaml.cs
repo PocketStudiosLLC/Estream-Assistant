@@ -89,7 +89,10 @@ public partial class HelpWindow : Window
             ["Do a dry run of the pending changes"]),
         new("Receipts and invoices",
             "Drop, paste or add a photo or PDF of a supplier receipt. Claude reads each line, matches it to your items and shows new " +
-            "unit costs. You can then update costs or set prices from it.",
+            "unit costs. You can then update costs or set prices from it. A CSV opens straight away without Claude: receipt lines " +
+            "(costs and a stock sheet) or a supplier's price list such as LDB (new costs only). A CSV with several receipts asks which one. Short words on receipts (CR CHSE = CREAM CHEESE) are " +
+            "written out to find the item. Add your own in receipt-abbreviations.txt in the app's folder, " +
+            "one per line like CHSE = CHEESE, then restart the app.",
             ["Update the costs from this receipt", "Put a 30% markup on the chips from this receipt"]),
         new("Save a receipt for later",
             "When a receipt has rows you need to check (a barcode to scan, a quantity to read off the goods), press \"Save for later\" " +

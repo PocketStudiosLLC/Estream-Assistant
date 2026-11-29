@@ -39,6 +39,17 @@ public sealed record ReceiptLineInput
     public bool Confirmed { get; init; }
     /// <summary>Selling units received, typed by the owner (beats cases × packs × units).</summary>
     public decimal? Units { get; init; }
+    /// <summary>
+    /// The row's count is shared with the rows next to it ("11 @ 4.50" printed once for several flavours): how many of
+    /// this one came in isn't known until the owner says.
+    /// </summary>
+    public decimal? SharedQty { get; init; }
+    /// <summary>A price list row (LDB, Liquify): a new cost only. Nothing was received, so it never goes on a stock sheet.</summary>
+    public bool PriceOnly { get; init; }
+    /// <summary>The day a price list's new cost starts.</summary>
+    public DateOnly? Effective { get; init; }
+    /// <summary>The old cost the price list gives, to check against eStream's.</summary>
+    public decimal? ListedWas { get; init; }
 
     public bool HasPosition => Picture > 0 && Top >= 0 && Bottom > Top && Bottom <= 100;
 }
@@ -121,7 +132,10 @@ public sealed record ReceiptLine
 /// </summary>
 public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyCollection<int>> priceEndings)
 {
-    public const int MaxLines = 120;
+    /// <summary>Lines in one receipt (a Costco CSV has nearly 200; an LDB price list over 350).</summary>
+    public const int MaxLines = 500;
+    /// <summary>Lines Claude can send in one show_receipt_lines call.</summary>
+    public const int MaxLinesPerCall = 120;
     private readonly object _gate = new();
     private readonly SortedDictionary<int, ReceiptLine> _lines = [];
     private readonly List<ReceiptFile> _files = [];
@@ -135,6 +149,29 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
 
     /// <summary>Items the owner picked for a store's codes before: matched without asking again.</summary>
     public RememberedPicks? Remembered { get; init; }
+
+    /// <summary>Receipt short words ("CHSE" = CHEESE) the name search also tries written out.</summary>
+    public ReceiptAbbreviations Abbreviations { get; init; } = ReceiptAbbreviations.BuiltIn;
+
+    /// <summary>
+    /// The receipt name as printed and with its short words written out ("SOFT CR CHSE" and "SOFT CREAM CHEESE"):
+    /// each item keeps its best score, top 4.
+    /// </summary>
+    internal async Task<IReadOnlyList<ItemMatch>> FindByNameAsync(string text, CancellationToken ct)
+    {
+        const int top = 4;
+        var all = new List<ItemMatch>((await lookup.FindAsync(text, top, ct).ConfigureAwait(false)).Matches);
+        foreach (var variant in Abbreviations.Variants(text))
+            all.AddRange((await lookup.FindAsync(variant, top, ct).ConfigureAwait(false)).Matches);
+        return all
+            .GroupBy(m => m.Item.Upc)
+            .Select(g => g.MaxBy(m => m.Score)!)
+            .OrderByDescending(m => m.Score)
+            .ThenByDescending(m => m.Item.Sold)
+            .ThenBy(m => m.Item.Description, StringComparer.Ordinal)
+            .Take(top)
+            .ToList();
+    }
 
     public string Source { get; private set; } = "";
     /// <summary>The store or supplier printed on the receipt ("Superstore", "Costco"), as Claude read it.</summary>
@@ -305,7 +342,7 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                     Upc = l.Item!.Upc.ToString(CultureInfo.InvariantCulture),
                     CaseCost = l.NewCaseCost,
                     Price = includePrice ? l.ProposedPrice : null,
-                    Reason = $"Receipt{(Title.Length > 0 ? " " + Title : "")}, line {n}"
+                    Reason = $"{(l.Input.PriceOnly ? "Price list" : "Receipt")}{(Title.Length > 0 ? " " + Title : "")}, line {n}"
                         + (includePrice && l.Rule is not null ? $", {l.Rule.Text}" : ""),
                 });
             }
@@ -342,6 +379,7 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
             else if (l.Status == ReceiptLineStatus.Unreadable) problems.Add($"Line {l.Number} couldn't be read.");
             else if (l.Item is null) problems.Add($"Line {l.Number} ({name}): no item picked.");
             else if (l.Item.Inactive) problems.Add($"Line {l.Number} ({name}) is inactive.");
+            else if (l.Input.PriceOnly) problems.Add($"Line {l.Number} ({name}) is a price list row: nothing was received.");
             else if (l.ReceivedUnits is not > 0) problems.Add($"Line {l.Number} ({name}): no {(l.Qty is > 0 ? "case size in eStream" : "quantity")}.");
             else take.Add(l);
         }
@@ -486,13 +524,13 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         }
         if (item is null && codeProblem is null && input.Text.Trim().Length > 0)
         {
-            var found = await lookup.FindAsync(input.Text, 4, ct).ConfigureAwait(false);
-            candidates = found.Matches.Select(m => new ReceiptCandidate(m.Item.Upc, m.Item.Description, m.MatchPercent)).ToList();
-            if (found.IsConfident)
+            var found = await FindByNameAsync(input.Text, ct).ConfigureAwait(false);
+            candidates = found.Select(m => new ReceiptCandidate(m.Item.Upc, m.Item.Description, m.MatchPercent)).ToList();
+            if (FuzzyMatcher.IsConfident(found))
             {
-                var best = await lookup.LookupUpcAsync(found.Matches[0].Item.Upc.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
+                var best = await lookup.LookupUpcAsync(found[0].Item.Upc.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
                 item = best.Item;
-                matchedBy = $"name {found.Matches[0].MatchPercent}%";
+                matchedBy = $"name {found[0].MatchPercent}%";
             }
         }
 
@@ -550,6 +588,11 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         {
             warnings.Add("No price read.");
         }
+
+        if (input.Effective is { } starts && starts > DateOnly.FromDateTime(DateTime.Today))
+            warnings.Add($"New cost starts {starts.ToString("MMM d, yyyy", Ca)}. Stage it on that day.");
+        if (input.ListedWas is { } was && input.UnitPrice is not null && item.UnitCost > 0 && Math.Abs(was - item.UnitCost) > 0.01m)
+            warnings.Add($"The list's old cost is {Money(was)}, eStream's unit cost is {Money4(item.UnitCost)}. Check the size.");
 
         var (qtyUsed, qtyAssumed) = QtyOf(input);
         if (!qtyAssumed && input.Qty is { } q && input.LineTotal is { } total && (input.CasePrice ?? input.UnitPrice) is { } each
@@ -614,6 +657,8 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     internal static (decimal? Qty, bool Assumed) QtyOf(ReceiptLineInput input)
     {
         if (input.Qty is { } printed) return (printed, false);
+        // A price list row has no quantity, and a shared count is the owner's to split.
+        if (input.PriceOnly || input.SharedQty is not null) return (null, false);
         var each = input.CasePrice ?? input.UnitPrice;
         if (each is null && input.LineTotal is null) return (null, false);
         if (each is > 0 && input.LineTotal is { } total && total > 0)

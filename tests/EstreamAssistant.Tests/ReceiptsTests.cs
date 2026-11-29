@@ -304,6 +304,49 @@ public class ReceiptSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Short_receipt_words_are_written_out_for_the_name_search()
+    {
+        // Costco 2026-10-27 line 29: "SOFT CR CHSE", code 427367 isn't anyone's shelf code.
+        var cheese = new Item { Upc = 6820000021, Description = "PHILADELPHIA SOFT CREAM CHEESE", Price = 7.99m, PacksPerCase = 1, UnitsPerPack = 1 };
+        var (s, _) = Make([cheese]);
+        var line = (await s.SetLinesAsync("Costco", [L(1, "SOFT CR CHSE", "427367", 1, 13.49m)]))[0];
+        Assert.Equal(cheese.Upc, line.Item?.Upc);
+        Assert.StartsWith("name", line.MatchedBy);
+    }
+
+    [Fact]
+    public void Abbreviations_give_one_name_per_extra_meaning_and_the_owners_words_come_first()
+    {
+        var a = ReceiptAbbreviations.BuiltIn;
+        Assert.Equal(["SOFT CREAM CHEESE"], a.Variants("SOFT CR CHSE"));
+        Assert.Equal(["NATURAL TURKEY PEPPERONI", "NATURAL TURKEY PEPPER"], a.Variants("NAT TURK PEP"));
+        Assert.Equal(["KIRKLAND ORGANIC CHICKEN BREAST"], a.Variants("KS ORG CHKN BRST"));
+        Assert.Empty(a.Variants("ROMAINE HEARTS"));
+        Assert.Empty(a.Variants(""));
+
+        var own = new ReceiptAbbreviations(ReceiptAbbreviations.Parse("# mine\nCR = CRACKER\nZAV = ZAVIDA | ZAVIDA COFFEE  # brand\nbad line\n")
+            .Concat(ReceiptAbbreviations.Parse("CR = CREAM")));
+        Assert.Equal(["CRACKER"], own.Meanings("cr"));
+        Assert.Equal(["ZAVIDA", "ZAVIDA COFFEE"], own.Meanings("ZAV"));
+        Assert.Equal(2, own.Count);
+    }
+
+    [Fact]
+    public void The_abbreviation_file_is_started_when_missing_and_read_when_there()
+    {
+        var file = Path.Combine(_dir.Path, "sub", "receipt-abbreviations.txt");
+        var first = ReceiptAbbreviations.Load(file);
+        Assert.True(File.Exists(file));
+        Assert.Equal(ReceiptAbbreviations.BuiltIn.Count, first.Count);
+
+        File.AppendAllText(file, "CHSE = CHEESECAKE\nQQZ = QUINOA\n");
+        var mine = ReceiptAbbreviations.Load(file);
+        Assert.Equal(["CHEESECAKE"], mine.Meanings("CHSE"));
+        Assert.Equal(["QUINOA"], mine.Meanings("QQZ"));
+        Assert.Equal(["CREAM"], mine.Meanings("CR"));
+    }
+
+    [Fact]
     public async Task Inactive_items_cant_be_staged()
     {
         var (s, _) = Make();

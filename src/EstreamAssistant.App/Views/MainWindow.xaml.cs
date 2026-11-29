@@ -106,7 +106,7 @@ public partial class MainWindow : Window
         {
             var dlg = new Microsoft.Win32.OpenFileDialog
             {
-                Filter = "Receipts (photos, PDF)|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.pdf|All files|*.*",
+                Filter = "Receipts (photos, PDF, CSV)|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.pdf;*.csv|All files|*.*",
                 Title = "Add a receipt or invoice",
                 Multiselect = true,
             };
@@ -176,11 +176,11 @@ public partial class MainWindow : Window
         return style;
     }
 
-    private const string DropHint = "Drop a receipt photo or PDF here, or paste it (Ctrl+V)";
+    private const string DropHint = "Drop a receipt photo, PDF or CSV here, or paste it (Ctrl+V)";
 
     private static string[] DroppedReceipts(IDataObject data) =>
         data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files
-            ? files.Where(ReceiptIngest.HasAcceptedExtension).ToArray()
+            ? files.Where(ReceiptIngest.IsReceiptFile).ToArray()
             : [];
 
     private void OnDragOver(object sender, DragEventArgs e)
@@ -210,7 +210,7 @@ public partial class MainWindow : Window
             if (Clipboard.ContainsText() && Keyboard.FocusedElement is TextBox) return false;
             if (Clipboard.ContainsFileDropList())
             {
-                var files = Clipboard.GetFileDropList().Cast<string>().Where(ReceiptIngest.HasAcceptedExtension).ToArray();
+                var files = Clipboard.GetFileDropList().Cast<string>().Where(ReceiptIngest.IsReceiptFile).ToArray();
                 if (files.Length == 0) return false;
                 _ = _vm.AttachPathsAsync(files, ReceiptOrigin.File);
                 return true;

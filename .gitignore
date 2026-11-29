@@ -27,3 +27,5 @@ complete/
 # Real receipts used for testing (names, order numbers): keep private
 Superstore*.pdf
 Costco*.pdf
+# Example CSVs from the store (real receipts, order numbers, price lists): keep private
+csvs/

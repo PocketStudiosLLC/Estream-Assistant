@@ -119,6 +119,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
 
     /// <summary>Items picked for a store's codes before (shared with the Assistant tab's receipt).</summary>
     public RememberedPicks? Remembered { get; init; }
+    /// <summary>Receipt short words the name search writes out (the owner's file and the built-in list).</summary>
+    public ReceiptAbbreviations Abbreviations { get; init; } = ReceiptAbbreviations.BuiltIn;
 
     public PendingReceiptsViewModel(SavedReceipts saved, ItemLookupService lookup, StockCounts? counts, ReceiptFolder? folder,
         AppLog log, Func<IReadOnlyCollection<int>> priceEndings)
@@ -291,7 +293,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         if (_open?.Id == card.Id) return;
         var record = _saved.Get(card.Id);
         if (record is null) return;
-        var session = new ReceiptSession(_lookup, _priceEndings) { Remembered = Remembered };
+        var session = new ReceiptSession(_lookup, _priceEndings) { Remembered = Remembered, Abbreviations = Abbreviations };
         _opening = $"Opening {record.Title}…\nMatching its {record.Lines.Count} rows to eStream items.";
         OnPropertyChanged(nameof(EmptyText));
         try
