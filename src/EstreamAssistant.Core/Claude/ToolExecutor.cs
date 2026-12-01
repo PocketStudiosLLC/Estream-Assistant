@@ -70,6 +70,7 @@ public sealed class ToolExecutor
                 ChatTools.GetCodes => await GetCodesAsync(ct).ConfigureAwait(false),
                 ChatTools.CalcPrice => CalcPrice(input),
                 ChatTools.StageChanges => await StageChangesAsync(input, ct).ConfigureAwait(false),
+                ChatTools.StageShelfCodes => await StageShelfCodesAsync(input, ct).ConfigureAwait(false),
                 ChatTools.RunDryRun => await RunDryRunAsync(ct).ConfigureAwait(false),
                 ChatTools.StockCountPreview => await StockCountPreviewAsync(input, ct).ConfigureAwait(false),
                 ChatTools.CreateStockSheet => await CreateStockSheetAsync(input, ct).ConfigureAwait(false),
@@ -128,6 +129,7 @@ public sealed class ToolExecutor
             price = i.Price,
             @for = i.For,
             case_cost = i.CaseCost,
+            shelf_code = i.ShelfCode.Trim(),
             packs_per_case = i.PacksPerCase,
             units_per_pack = i.UnitsPerPack,
             unit_cost = i.UnitCost,
@@ -281,7 +283,39 @@ public sealed class ToolExecutor
             });
         }
 
-        var outcomes = await _pending.StageAsync(requests, ct).ConfigureAwait(false);
+        return await StageAsync(requests, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ToolOutcome> StageShelfCodesAsync(IReadOnlyDictionary<string, JsonElement> input, CancellationToken ct)
+    {
+        if (_pending is null) throw new ToolInputException("Pending changes aren't available.");
+        var rows = Get(input, "rows");
+        if (rows.ValueKind != JsonValueKind.Array) throw new ToolInputException("'rows' must be a list.");
+        if (rows.GetArrayLength() is 0 or > PendingChanges.MaxRows) throw new ToolInputException($"Send 1 to {PendingChanges.MaxRows} rows.");
+
+        var requests = new List<ChangeRequest>();
+        foreach (var r in rows.EnumerateArray())
+        {
+            if (r.ValueKind != JsonValueKind.Object) throw new ToolInputException("Each row must be an object.");
+            var d = r.EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
+            var upc = GetString(d, "upc", 40);
+            if (!UpcNormalizer.LooksLikeUpc(upc)) throw new ToolInputException($"'{upc}' isn't a UPC.");
+            var code = d.TryGetValue("shelf_code", out var c) && c.ValueKind is JsonValueKind.String or JsonValueKind.Number
+                ? (c.ValueKind == JsonValueKind.Number ? c.GetRawText() : c.GetString() ?? "").Trim() : "";
+            if (code.Length == 0) throw new ToolInputException($"Row {upc}: 'shelf_code' is missing.");
+            requests.Add(new ChangeRequest
+            {
+                Upc = upc,
+                ShelfCode = code,
+                Reason = d.TryGetValue("reason", out var reason) && reason.ValueKind == JsonValueKind.String ? Clip(reason.GetString() ?? "", 200) : "",
+            });
+        }
+        return await StageAsync(requests, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ToolOutcome> StageAsync(List<ChangeRequest> requests, CancellationToken ct)
+    {
+        var outcomes = await _pending!.StageAsync(requests, ct).ConfigureAwait(false);
         return new(JsonSerializer.Serialize(new
         {
             rows = outcomes.Select(o => new

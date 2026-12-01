@@ -11,7 +11,7 @@ A stock sheet can't do this: its import file is only "UPC,count".
 WHAT THE APP SENDS (the app version after 0.2.9)
 The changes CSV has one more column at the end:
   UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode
-ShelfCode is text (digits, no commas, up to 20 characters). Blank = no change. A row can have only a ShelfCode.
+ShelfCode is text (no commas or quotes, up to 20 characters). Blank = no change. A row can have only a ShelfCode.
 Today's scripts ignore the column: a shelf-code-only row comes back "Skipped: No values to change", and the app
 shows "The store PC can't save shelf codes yet". The app reads every saved item back, so nothing is reported as
 saved when it wasn't.

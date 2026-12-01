@@ -114,7 +114,7 @@ public static class ChangeValidator
 
         if (req.ShelfCode?.Trim() is { } sc)
         {
-            if (sc.Length == 0 || sc.Length > MaxShelfCode || sc.IndexOfAny([',', '"', '\r', '\n']) >= 0)
+            if (sc.Length == 0 || sc.Length > MaxShelfCode || sc.IndexOfAny([',', '"', '\'', '\r', '\n']) >= 0)
                 return Skip($"Shelf code '{sc}' isn't valid.");
             if (!SameShelfCode(item.ShelfCode, sc))
                 fields.Add(new(ChangeField.ShelfCode, item.ShelfCode.Trim().Length == 0 ? "none" : item.ShelfCode.Trim(), sc, 0, 0));

@@ -23,6 +23,7 @@ public static class ChatTools
     public const string GetCodes = "get_codes";
     public const string CalcPrice = "calc_price";
     public const string StageChanges = "stage_changes";
+    public const string StageShelfCodes = "stage_shelf_codes";
     public const string RunDryRun = "run_dry_run";
     public const string StockCountPreview = "stock_count_preview";
     public const string CreateStockSheet = "create_stock_sheet";
@@ -114,6 +115,21 @@ public static class ChatTools
               },"required":["upc","price","for","case_cost","deposit","levy","on_hand","min","max","reason"],"additionalProperties":false}}
             },"required":["rows"],"additionalProperties":false}
             """),
+        // Not strict: stage_changes already uses the strict grammar's known-good size (ClaudeTests), and the app
+        // re-checks every value. Its own tool, so the strict schema doesn't grow.
+        new(StageShelfCodes,
+            "Add Shelf Code changes to the owner's Pending changes list (the Shelf (Re-order) Code on the item's Vendor tab; " +
+            "for Costco items it is Costco's item number). Like stage_changes, this does NOT change eStream: only the owner's " +
+            "SAVE button saves. lookup_item shows an item's current shelf_code. Only stage codes the owner gave or confirmed.",
+            """
+            {"type":"object","properties":{
+              "rows":{"type":"array","description":"One entry per item.","items":{"type":"object","properties":{
+                "upc":{"type":"string","description":"The item's UPC as returned by lookup_item or find_items."},
+                "shelf_code":{"type":"string","description":"The new shelf code, e.g. '242470'. Up to 20 characters, no commas or quotes."},
+                "reason":{"type":"string","description":"Short reason in the owner's words."}
+              },"required":["upc","shelf_code","reason"],"additionalProperties":false}}
+            },"required":["rows"],"additionalProperties":false}
+            """, Strict: false),
         new(RunDryRun,
             "Run a dry run of the whole Pending changes list: the engine types each change into eStream and then exits WITHOUT saving, " +
             "to check it would work. Takes about 10-20 seconds per item, and the owner must not touch the mouse or keyboard meanwhile. " +

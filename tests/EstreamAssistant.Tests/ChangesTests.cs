@@ -297,6 +297,26 @@ public class ChangeToolsTests
     }
 
     [Fact]
+    public async Task Claude_can_stage_shelf_codes_and_lookup_shows_them()
+    {
+        var (tools, pending) = Make();
+        var look = await tools.ExecuteAsync(ChatTools.LookupItem, In("""{"upc":"060410079591"}"""));
+        Assert.Contains("\"shelf_code\":\"SC79591\"", look.Json);
+
+        var r = await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591","shelf_code":" 242470 ","reason":"Costco number"}]}"""));
+        Assert.False(r.IsError, r.Json);
+        Assert.Contains("\"result\":\"staged\"", r.Json);
+        var f = Assert.Single(pending.Rows[0].Fields);
+        Assert.Equal((ChangeField.ShelfCode, "SC79591", "242470"), (f.Field, f.Now, f.New));
+
+        // A quote is refused (the store PC refuses ' and "), a missing code is an error, and the tool isn't strict
+        // (stage_changes already uses the strict grammar's known-good size).
+        Assert.Contains("\"result\":\"skipped\"", (await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591","shelf_code":"O'NEIL"}]}"""))).Json);
+        Assert.True((await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591"}]}"""))).IsError);
+        Assert.False(ChatTools.All.Single(t => t.Name == ChatTools.StageShelfCodes).Strict);
+    }
+
+    [Fact]
     public async Task Claude_cannot_force_a_large_change()
     {
         var (tools, pending) = Make();
