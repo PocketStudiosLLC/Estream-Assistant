@@ -120,6 +120,17 @@ public static class ChangeValidator
                 fields.Add(new(ChangeField.ShelfCode, item.ShelfCode.Trim().Length == 0 ? "none" : item.ShelfCode.Trim(), sc, 0, 0));
         }
 
+        if (req.VendorId is int vendor)
+        {
+            if (vendor is <= 0 or > 99999) return Skip($"Vendor {vendor} isn't valid.");
+            if (!item.VendorIds.Contains(vendor))
+            {
+                var now = item.VendorIds.Count == 0 ? "none" : string.Join(", ", item.VendorIds);
+                var after = item.VendorIds.Count == 0 ? vendor.ToString(CultureInfo.InvariantCulture) : $"{now}, {vendor}";
+                fields.Add(new(ChangeField.Vendor, now, after, 0, vendor));
+            }
+        }
+
         if (fields.Count == 0) return Skip("No change: eStream already has these values.");
 
         if (large.Count > 0 && !force)

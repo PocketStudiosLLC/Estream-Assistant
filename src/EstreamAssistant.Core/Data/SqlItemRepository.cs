@@ -368,7 +368,24 @@ public sealed partial class SqlItemRepository : IItemRepository
                 LastCounted = r["LastCountDate"] is DateTime lc ? lc : null,
             };
         }, ct).ConfigureAwait(false);
+        if (item is not null) item = item with { VendorIds = await VendorIdsAsync(upc, ct).ConfigureAwait(false) };
         return item;
+    }
+
+    internal const string VendorIdsSql =
+        "SELECT DISTINCT VendorID FROM VendorItems WHERE CAST(ItemBarcode AS decimal(18,0)) = @upc";
+
+    /// <summary>The item's vendors (VendorItems). Empty when that can't be read: it only decides whether to add one.</summary>
+    private async Task<IReadOnlyList<int>> VendorIdsAsync(long upc, CancellationToken ct)
+    {
+        var ids = new List<int>();
+        try
+        {
+            await QueryAsync(VendorIdsSql, cmd => cmd.Parameters.Add(new SqlParameter("@upc", SqlDbType.Decimal) { Precision = 18, Scale = 0, Value = (decimal)upc }),
+                r => ids.Add((int)Dec(r, "VendorID")), ct).ConfigureAwait(false);
+        }
+        catch (SqlException ex) { Log?.Invoke($"Vendor lookup for {upc} skipped: {ex.Message}"); }
+        return ids;
     }
 
     public async Task<IReadOnlyList<ItemName>> GetAllNamesAsync(CancellationToken ct = default)

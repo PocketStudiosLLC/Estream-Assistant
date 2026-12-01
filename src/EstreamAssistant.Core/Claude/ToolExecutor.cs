@@ -42,6 +42,18 @@ public sealed class ToolExecutor
     /// <summary>How many list_items rows go back to Claude (the total count is always exact).</summary>
     public const int ListRowsForClaude = 150;
 
+    /// <summary>
+    /// Set by the app: a second change list used only by change_item_now (one item at a time), so the owner's own
+    /// Pending changes list is never touched.
+    /// </summary>
+    public PendingChanges? Direct { get; set; }
+
+    /// <summary>
+    /// Set by the app: asks the owner Yes/No in the app's own window (never through Claude). True = Yes.
+    /// change_item_now runs only after a Yes.
+    /// </summary>
+    public Func<string, Task<bool>>? AskOwner { get; set; }
+
     public ToolExecutor(ItemLookupService lookup, AppSettings settings, PendingChanges? pending = null, Counts.StockCounts? counts = null,
         Receipts.ReceiptSession? receipt = null, Reports.ReportService? reports = null, Labels.LabelQueue? labels = null,
         Labels.EStreamLabels? eStreamLabels = null)
@@ -71,6 +83,7 @@ public sealed class ToolExecutor
                 ChatTools.CalcPrice => CalcPrice(input),
                 ChatTools.StageChanges => await StageChangesAsync(input, ct).ConfigureAwait(false),
                 ChatTools.StageShelfCodes => await StageShelfCodesAsync(input, ct).ConfigureAwait(false),
+                ChatTools.ChangeItemNow => await ChangeItemNowAsync(input, ct).ConfigureAwait(false),
                 ChatTools.RunDryRun => await RunDryRunAsync(ct).ConfigureAwait(false),
                 ChatTools.StockCountPreview => await StockCountPreviewAsync(input, ct).ConfigureAwait(false),
                 ChatTools.CreateStockSheet => await CreateStockSheetAsync(input, ct).ConfigureAwait(false),
@@ -307,10 +320,70 @@ public sealed class ToolExecutor
             {
                 Upc = upc,
                 ShelfCode = code,
+                VendorId = NullableInt(d, "vendor_id"),
                 Reason = d.TryGetValue("reason", out var reason) && reason.ValueKind == JsonValueKind.String ? Clip(reason.GetString() ?? "", 200) : "",
             });
         }
         return await StageAsync(requests, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ToolOutcome> ChangeItemNowAsync(IReadOnlyDictionary<string, JsonElement> input, CancellationToken ct)
+    {
+        if (Direct is null || AskOwner is null || _pending is null) throw new ToolInputException("Changing an item right away isn't available. Use stage_changes.");
+        if (Direct.IsRunning || _pending.IsRunning) throw new ToolInputException("A dry run or save is running. Wait for it to finish.");
+        var d = input.ToDictionary(p => p.Key, p => p.Value);
+        var upc = GetString(d, "upc", 40);
+        if (!UpcNormalizer.LooksLikeUpc(upc)) throw new ToolInputException($"'{upc}' isn't a UPC.");
+        string? shelf = d.TryGetValue("shelf_code", out var sc) && sc.ValueKind == JsonValueKind.String ? sc.GetString()?.Trim() : null;
+        var req = new ChangeRequest
+        {
+            Upc = upc,
+            Price = NullableDecimal(d, "price"),
+            For = NullableDecimal(d, "for"),
+            CaseCost = NullableDecimal(d, "case_cost"),
+            Deposit = NullableInt(d, "deposit"),
+            Levy = NullableInt(d, "levy"),
+            OnHand = NullableDecimal(d, "on_hand"),
+            Min = NullableDecimal(d, "min"),
+            Max = NullableDecimal(d, "max"),
+            ShelfCode = string.IsNullOrEmpty(shelf) ? null : shelf,
+            VendorId = NullableInt(d, "vendor_id"),
+            Reason = d.TryGetValue("reason", out var reason) && reason.ValueKind == JsonValueKind.String ? Clip(reason.GetString() ?? "", 200) : "",
+        };
+
+        object Result(string result, string message, string changes = "", string next = "") => new { result, upc, changes, message, next };
+        Direct.Clear();
+        try
+        {
+            var staged = (await Direct.StageAsync([req], ct).ConfigureAwait(false)).Single();
+            if (!staged.Staged)
+                return new(JsonSerializer.Serialize(Result("not changed", staged.Message, staged.ChangesText,
+                    "Tell the owner in a few words. Nothing was changed. A large change can be staged with stage_changes for the owner to allow."), Json), false);
+
+            var row = Direct.Rows[0];
+            var question = $"May I use the mouse and keyboard to change this in eStream?\n\n{row.Description}\n{row.ChangesText.Replace("; ", "\n")}" +
+                           "\n\nDon't touch the mouse or keyboard until it's done (about a minute).";
+            if (!await AskOwner(question).ConfigureAwait(false))
+                return new(JsonSerializer.Serialize(Result("cancelled", "The owner said No. Nothing was changed.", row.ChangesText,
+                    "Say it wasn't changed, in one line."), Json), false);
+
+            var dry = await Direct.DryRunAsync(ct).ConfigureAwait(false);
+            if (!dry.Passed)
+            {
+                var why = Direct.Rows.FirstOrDefault()?.Message is { Length: > 0 } m ? m : dry.Summary;
+                return new(JsonSerializer.Serialize(Result("failed at the check", why, row.ChangesText,
+                    "Nothing was saved. Tell the owner why in plain words."), Json), false);
+            }
+            var save = await Direct.SaveAsync(dry.Hash, CancellationToken.None).ConfigureAwait(false);
+            var left = Direct.Rows.FirstOrDefault(); // applied rows are removed; anything left didn't work
+            return new(JsonSerializer.Serialize(Result(save.Applied == 1 ? "changed" : "problem",
+                left?.Message is { Length: > 0 } lm ? lm : save.Summary, row.ChangesText,
+                save.Applied == 1 ? "Tell the owner it's changed (Now -> New), in one line." : "Tell the owner what went wrong and to check the item in eStream."), Json), false);
+        }
+        finally
+        {
+            if (!Direct.IsRunning) Direct.Clear();
+        }
     }
 
     private async Task<ToolOutcome> StageAsync(List<ChangeRequest> requests, CancellationToken ct)

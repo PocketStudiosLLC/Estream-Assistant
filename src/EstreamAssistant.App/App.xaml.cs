@@ -107,6 +107,7 @@ public partial class App : Application
         {
             Remembered = remembered,
             Abbreviations = abbreviations,
+            CostcoVendorId = () => settings.CostcoVendorId,
         };
         // F5.1/F5.8: the engine's Receipts folder on the store PC; a private one on the dev PC.
         var receiptInbox = Directory.Exists(settings.EngineFolder)
@@ -123,7 +124,9 @@ public partial class App : Application
             : new Core.Labels.MockLabelExecutor(repo) { Delay = TimeSpan.FromSeconds(2) };
         var eStreamLabels = new Core.Labels.EStreamLabels(labels, labelExecutor, () => settings.LabelDesign, _log);
         var savedReceipts = new SavedReceipts(paths.SavedReceiptsFolder, _log);
-        var tools = new ToolExecutor(lookup, settings, pending, counts, receipt, reports, labels, eStreamLabels) { Saved = savedReceipts };
+        // change_item_now: one item, its own list, so the owner's Pending changes are never touched. Item editor only.
+        var direct = new PendingChanges(lookup, executor, _log, paths.RunsFolder) { Labels = labels };
+        var tools = new ToolExecutor(lookup, settings, pending, counts, receipt, reports, labels, eStreamLabels) { Saved = savedReceipts, Direct = direct };
         IChatService chat = e.Args.Contains("--demo-chat")
             ? new DemoChatService(tools)
             : new ClaudeChatService(secrets.GetApiKey, settings, tools, usage, _log);
@@ -148,6 +151,7 @@ public partial class App : Application
         mainVm.PendingReceipts.ShowItemCard = mainVm.ShowItemCardAsync;
         mainVm.PendingReceipts.Changes = pending;
         mainVm.PendingReceipts.RuleFor = mainVm.RuleForAsync;
+        mainVm.PendingReceipts.CostcoVendorId = () => settings.CostcoVendorId;
         _log.Info(receiptFolder.Start() ? $"Watching {receiptFolder.Inbox} for receipts." : $"No receipts folder at {receiptFolder.Inbox}; not watching.");
         counts.WorkStarted += (_, what) => mainVm.ShowWorking(what, !counts.IsMock);
         counts.WorkFinished += (_, _) => mainVm.HideWorking();
@@ -158,8 +162,13 @@ public partial class App : Application
         eStreamLabels.EngineBlocker = () => !eStreamLabels.IsMock && mainVm.EStreamStatus == StatusLevel.Bad
             ? "eStream Office isn't open. Open it, then try again." : null;
 
+        mainVm.WatchDirect(direct);
         var window = new MainWindow(mainVm, settings);
         MainWindow = window;
+        // change_item_now asks here, in the app's own window: Claude can't answer it.
+        tools.AskOwner = question => window.Dispatcher.InvokeAsync(() =>
+            MessageBox.Show(window, question, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                == MessageBoxResult.Yes).Task;
         window.Show();
 
         await mainVm.InitializeAsync();

@@ -42,6 +42,8 @@ public sealed record Item
     public int Bin { get; init; }
     /// <summary>Inventory.VendorCode: the shelf (re-order) code.</summary>
     public string ShelfCode { get; init; } = "";
+    /// <summary>VendorItems.VendorID of every vendor set up for this item (e.g. 23 = Costco). Empty when unknown.</summary>
+    public IReadOnlyList<int> VendorIds { get; init; } = [];
     /// <summary>Inventory.LastRec: when it was last received on an invoice.</summary>
     public DateTime? LastReceived { get; init; }
     public decimal LastCaseCost { get; init; }

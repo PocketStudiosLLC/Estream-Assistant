@@ -117,8 +117,10 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
     }
     /// <summary>The receipt's code, when it should become the item's Shelf Code in eStream (Costco).</summary>
     public string? NewShelfCode { get; init; }
+    /// <summary>The vendor (Costco's) that goes with the shelf code, when the item doesn't have it yet.</summary>
+    public int? AddsVendor { get; init; }
     public string ShelfCodeText => NewShelfCode is { } c && Line.Item is { } i
-        ? $"Shelf code {(i.ShelfCode.Trim().Length == 0 ? "none" : i.ShelfCode.Trim())} → {c}"
+        ? $"Shelf code {(i.ShelfCode.Trim().Length == 0 ? "none" : i.ShelfCode.Trim())} → {c}" + (AddsVendor is { } v ? $"  ·  add vendor {v}" : "")
         : "";
     public bool IsLeftOut => Line.Input.Skipped && !onSheet.Yes;
     public string StatusText => onSheet.Yes ? "On sheet" : Line.Input.Skipped ? "Left out" : Question is null
@@ -166,6 +168,9 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     public Func<string, Task>? ShowItem { get; set; }
     /// <summary>Set by the app: shows an item in the item box without a chat message (a barcode or pick that answered a row).</summary>
     public Func<string, Task>? ShowItemCard { get; set; }
+    /// <summary>Set by the app: eStream's Vendor ID for Costco (Settings).</summary>
+    public Func<int> CostcoVendorId { get; set; } = () => 23;
+
     /// <summary>Set by the app: the Pending changes list, for "Add ticked to changes".</summary>
     public Core.Changes.PendingChanges? Changes { get; set; }
     /// <summary>Set by the app: the markup/margin for an item (Settings > Pricing: flat, or its category's target).</summary>
@@ -390,7 +395,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         if (_open?.Id == card.Id) return;
         var record = _saved.Get(card.Id);
         if (record is null) return;
-        var session = new ReceiptSession(_lookup, _priceEndings) { Remembered = Remembered, Abbreviations = Abbreviations };
+        var session = new ReceiptSession(_lookup, _priceEndings) { Remembered = Remembered, Abbreviations = Abbreviations, CostcoVendorId = CostcoVendorId };
         _opening = $"Opening {record.Title}…\nMatching its {record.Lines.Count} rows to eStream items.";
         OnPropertyChanged(nameof(EmptyText));
         try
@@ -519,7 +524,11 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         {
             var row = new SavedRowViewModel(l, _questions.FirstOrDefault(q => q.Covers(l.Number)),
                 onSheet.TryGetValue(l.Number, out var sheet) ? (true, sheet) : default)
-                { IsCurrent = l.Number == _currentLine, NewShelfCode = _session?.ShelfCodeToRecord(l) };
+                {
+                    IsCurrent = l.Number == _currentLine,
+                    NewShelfCode = _session?.ShelfCodeToRecord(l),
+                    AddsVendor = _session?.ShelfCodeToRecord(l) is not null && l.Item is { } it && CostcoVendorId() is > 0 and var cv && !it.VendorIds.Contains(cv) ? cv : null,
+                };
             // Ticked by default: ready rows whose cost changed (same cost = nothing to update).
             row.IsChecked = row.CanCheck && (_ticks.TryGetValue(l.Number, out var t) ? t
                 : l.Status == ReceiptLineStatus.Ready && l.CostChangePct is { } pct && pct != 0);

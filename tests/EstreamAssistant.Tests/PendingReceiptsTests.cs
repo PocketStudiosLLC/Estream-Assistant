@@ -221,7 +221,7 @@ public class PendingReceiptsTests : IDisposable
         Assert.Null(s.ShelfCodeToRecord(s.Lines.Single(l => l.Number == 3)));
         var requests = s.ShelfCodeRequests([1, 2, 3]);
         if (expected is null) Assert.Empty(requests);
-        else Assert.Equal(("60410079591", expected), (Assert.Single(requests).Upc, requests[0].ShelfCode));
+        else Assert.Equal(("60410079591", expected, (int?)23), (Assert.Single(requests).Upc, requests[0].ShelfCode, requests[0].VendorId));
     }
 
     [Fact]

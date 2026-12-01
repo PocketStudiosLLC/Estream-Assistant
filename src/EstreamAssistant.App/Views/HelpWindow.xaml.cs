@@ -33,7 +33,7 @@ public partial class HelpWindow : Window
             "and highlights that row on the receipt: yellow = barcode not found, green = a price or number Claude couldn't read, " +
             "blue = anything else. Scan a barcode to see the item's cost, UPC and stock in the item box; Change… there " +
             "adds a change. Tick rows and press Add ticked to changes to update their costs. New prices and costs wait in " +
-            "Pending changes under the item box: press SAVE to put them in eStream. On a Costco receipt, an item found without its Costco number gets it as its Shelf Code: that change goes to Pending changes with the stock sheet. Receipt, Stock Sheet and Split pick " +
+            "Pending changes under the item box: press SAVE to put them in eStream. On a Costco receipt, an item found without its Costco number gets it as its Shelf Code, and Costco (vendor 23) is added: those changes go to Pending changes with the stock sheet. Receipt, Stock Sheet and Split pick " +
             "what the box shows; Split shows the receipt on top and the stock sheet below. Then press Make stock sheet, " +
             "or Export CSV to save the stock sheet as a file. " +
             "Press Done to put the receipt away, or Delete to throw it out. This tab doesn't use Claude.",
@@ -81,7 +81,8 @@ public partial class HelpWindow : Window
             "Get every item with a brand or word in its name, with a count.",
             ["Show me all the Lays items", "How many Pepsi items do we carry?"]),
         new("Change prices and costs",
-            "Ask for new prices, \"2 for\" deals, case costs, deposits or eco fees. Changes go in Pending changes (Building tab) first; " +
+            "Ask for new prices, \"2 for\" deals, case costs, deposits, eco fees or shelf codes. For one item, the app asks \"May I use the mouse and keyboard?\" " +
+            "and changes it right away when you press Yes. Several items go in Pending changes (Building tab) first; " +
             "check them, then press SAVE to put them in eStream.",
             ["Set Coke 2L to $3.79", "Make Kraft Dinner 2 for $4", "Change the case cost of Pepsi 2L to $21.60"]),
         new("Work out a price",

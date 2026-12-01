@@ -590,9 +590,11 @@ public sealed class PendingChanges
     /// "No values to change". Says what to do instead.
     /// </summary>
     internal static string? OldEngineShelfCode(ChangeRow r, EngineResult res) =>
-        res.MappedStatus == RowStatus.Skipped && r.Fields.Count > 0 && r.Fields.All(f => f.Field == ChangeField.ShelfCode)
+        res.MappedStatus == RowStatus.Skipped && r.Fields.Count > 0 && r.Fields.All(f => f.Field is ChangeField.ShelfCode or ChangeField.Vendor)
         && res.Message.Contains("No values", StringComparison.OrdinalIgnoreCase)
-            ? "The store PC can't save shelf codes yet. Give it docs/store-pc-shelf-code.txt."
+            ? r.Fields.Any(f => f.Field == ChangeField.ShelfCode)
+                ? "The store PC can't save shelf codes yet. Give it docs/store-pc-shelf-code.txt."
+                : "The store PC can't add vendors yet. Give it docs/store-pc-vendor.txt."
             : null;
 
     internal static string? ReadBackMismatch(Item? item, IReadOnlyList<FieldChange> fields)
@@ -605,6 +607,12 @@ public sealed class PendingChanges
             {
                 if (!ChangeValidator.SameShelfCode(item.ShelfCode, f.New))
                     bad.Add($"Shelf code is '{item.ShelfCode.Trim()}', expected {f.New} (the store PC may need docs/store-pc-shelf-code.txt)");
+                continue;
+            }
+            if (f.Field == ChangeField.Vendor)
+            {
+                if (!item.VendorIds.Contains((int)f.NewValue))
+                    bad.Add($"Vendor {f.NewValue:0} isn't on the item (the store PC may need docs/store-pc-vendor.txt)");
                 continue;
             }
             decimal actual = f.Field switch

@@ -87,7 +87,7 @@ public class ChangeCsvTests
         var v = ChangeValidator.Validate(item, new ChangeRequest { Upc = "60410079591", Price = 4.79m, Max = 30m }, MockItemRepository.SampleCodes(), false);
         var row = new ChangeRow { Upc = item.Upc, Description = item.Description, Request = new() { Upc = "x" }, Fields = v.Fields, ForceConfirmed = true };
         var csv = ChangesCsv.Write([row]);
-        Assert.Equal("UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode\r\n60410079591,4.79,,,,,,,30,Y,\r\n", csv);
+        Assert.Equal("UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode,VendorID\r\n60410079591,4.79,,,,,,,30,Y,,\r\n", csv);
         Assert.Equal((byte)'U', ChangesCsv.Encode(csv)[0]); // no BOM
         Assert.Equal(ChangesCsv.Hash(csv), ChangesCsv.Hash(csv));
         Assert.NotEqual(ChangesCsv.Hash(csv), ChangesCsv.Hash(csv.Replace("4.79", "4.78")));
@@ -104,7 +104,7 @@ public class ChangeCsvTests
         Assert.Equal("Shelf code: none → 242470", $"{f.Label}: {f.Now} → {f.New}");
 
         var row = new ChangeRow { Upc = item.Upc, Description = item.Description, Request = new() { Upc = "x" }, Fields = v.Fields };
-        Assert.EndsWith("\r\n60410079591,,,,,,,,,,242470\r\n", ChangesCsv.Write([row]));
+        Assert.EndsWith("\r\n60410079591,,,,,,,,,,242470,\r\n", ChangesCsv.Write([row]));
 
         // Same code (leading zeros and spaces don't count): nothing to change. Bad text: skipped.
         Assert.False(ChangeValidator.Validate(item with { ShelfCode = "0242470" }, new ChangeRequest { Upc = "x", ShelfCode = "242470" }, codes, false).IsValid);
@@ -118,6 +118,22 @@ public class ChangeCsvTests
         Assert.Contains("store-pc-shelf-code.txt",
             PendingChanges.OldEngineShelfCode(row, new EngineResult("60410079591", "", "", "Skipped", "No values to change")));
         Assert.Null(PendingChanges.OldEngineShelfCode(row, new EngineResult("60410079591", "", "", "Skipped", "Item is inactive")));
+    }
+
+    [Fact]
+    public void A_vendor_is_added_unless_the_item_has_it_and_read_back()
+    {
+        var item = MockItemRepository.SampleItems().First(i => i.Upc == 60410079591) with { VendorIds = [5] };
+        var codes = MockItemRepository.SampleCodes();
+        var v = ChangeValidator.Validate(item, new ChangeRequest { Upc = "x", ShelfCode = "242470", VendorId = 23 }, codes, false);
+        var vendor = v.Fields.Single(f => f.Field == ChangeField.Vendor);
+        Assert.Equal(("5", "5, 23"), (vendor.Now, vendor.New));
+        var row = new ChangeRow { Upc = item.Upc, Description = item.Description, Request = new() { Upc = "x" }, Fields = v.Fields };
+        Assert.EndsWith(",242470,23\r\n", ChangesCsv.Write([row]));
+
+        Assert.False(ChangeValidator.Validate(item with { VendorIds = [5, 23] }, new ChangeRequest { Upc = "x", VendorId = 23 }, codes, false).IsValid);
+        Assert.Null(PendingChanges.ReadBackMismatch(item with { ShelfCode = "242470", VendorIds = [5, 23] }, v.Fields));
+        Assert.Contains("Vendor 23", PendingChanges.ReadBackMismatch(item with { ShelfCode = "242470" }, v.Fields));
     }
 
     [Fact]
@@ -235,7 +251,7 @@ public class PendingChangesTests
         Assert.True(await p.AllowLargeChangeAsync(60410079591));
         Assert.Equal(RowStatus.Staged, p.Rows[0].Status);
         var r = await p.DryRunAsync();
-        Assert.Contains(",Y,\r\n", r.Csv);
+        Assert.Contains(",Y,,\r\n", r.Csv);
         Assert.True(p.Rows[0].ForceConfirmed);
 
         await p.StageAsync([new ChangeRequest { Upc = "60410079591", Price = 10.49m }]);
@@ -303,17 +319,68 @@ public class ChangeToolsTests
         var look = await tools.ExecuteAsync(ChatTools.LookupItem, In("""{"upc":"060410079591"}"""));
         Assert.Contains("\"shelf_code\":\"SC79591\"", look.Json);
 
-        var r = await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591","shelf_code":" 242470 ","reason":"Costco number"}]}"""));
+        var r = await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591","shelf_code":" 242470 ","vendor_id":23,"reason":"Costco number"}]}"""));
         Assert.False(r.IsError, r.Json);
         Assert.Contains("\"result\":\"staged\"", r.Json);
-        var f = Assert.Single(pending.Rows[0].Fields);
-        Assert.Equal((ChangeField.ShelfCode, "SC79591", "242470"), (f.Field, f.Now, f.New));
+        var f = pending.Rows[0].Fields.Single(x => x.Field == ChangeField.ShelfCode);
+        Assert.Equal(("SC79591", "242470"), (f.Now, f.New));
+        Assert.Contains(pending.Rows[0].Fields, x => x.Field == ChangeField.Vendor && x.NewValue == 23);
 
         // A quote is refused (the store PC refuses ' and "), a missing code is an error, and the tool isn't strict
         // (stage_changes already uses the strict grammar's known-good size).
         Assert.Contains("\"result\":\"skipped\"", (await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591","shelf_code":"O'NEIL"}]}"""))).Json);
         Assert.True((await tools.ExecuteAsync(ChatTools.StageShelfCodes, In("""{"rows":[{"upc":"060410079591"}]}"""))).IsError);
         Assert.False(ChatTools.All.Single(t => t.Name == ChatTools.StageShelfCodes).Strict);
+    }
+
+    private static (ToolExecutor Tools, PendingChanges Pending, PendingChanges Direct, MockItemRepository Repo, List<string> Asked) MakeDirect(bool yes)
+    {
+        var dir = Directory.CreateTempSubdirectory("esa-direct-").FullName;
+        var repo = new MockItemRepository { Delay = TimeSpan.Zero };
+        var lookup = new ItemLookupService(repo, new NameCache(Path.Combine(dir, "n.json")));
+        var exec = new MockChangeExecutor(repo) { BaseDelay = TimeSpan.Zero, PerItemDelay = TimeSpan.Zero };
+        var pending = new PendingChanges(lookup, exec);
+        var direct = new PendingChanges(lookup, exec);
+        var asked = new List<string>();
+        var tools = new ToolExecutor(lookup, new AppSettings(), pending) { Direct = direct, AskOwner = q => { asked.Add(q); return Task.FromResult(yes); } };
+        return (tools, pending, direct, repo, asked);
+    }
+
+    private const string Now = """{"upc":"060410079591","price":null,"for":null,"case_cost":null,"deposit":null,"levy":null,"on_hand":null,"min":null,"max":null,"shelf_code":"242470","vendor_id":null,"reason":"owner asked"}""";
+
+    [Fact]
+    public async Task One_item_changes_right_away_only_after_the_owners_yes()
+    {
+        var (tools, pending, direct, repo, asked) = MakeDirect(yes: true);
+        var r = await tools.ExecuteAsync(ChatTools.ChangeItemNow, In(Now));
+        Assert.False(r.IsError, r.Json);
+        Assert.Contains("\"result\":\"changed\"", r.Json);
+        Assert.Contains("May I use the mouse and keyboard", Assert.Single(asked));
+        Assert.Contains("242470", asked[0]);
+        Assert.Equal("242470", (await repo.GetByBarcodeAsync(60410079591))!.ShelfCode);
+        Assert.Empty(pending.Rows); // the owner's list isn't touched
+        Assert.Empty(direct.Rows);
+    }
+
+    [Fact]
+    public async Task No_means_nothing_changes()
+    {
+        var (tools, _, direct, repo, asked) = MakeDirect(yes: false);
+        var r = await tools.ExecuteAsync(ChatTools.ChangeItemNow, In(Now));
+        Assert.Contains("\"result\":\"cancelled\"", r.Json);
+        Assert.Single(asked);
+        Assert.Equal("SC79591", (await repo.GetByBarcodeAsync(60410079591))!.ShelfCode);
+        Assert.Empty(direct.Rows);
+    }
+
+    [Fact]
+    public async Task A_large_change_is_not_asked_and_not_made()
+    {
+        var (tools, _, _, _, asked) = MakeDirect(yes: true);
+        var big = Now.Replace("\"price\":null", "\"price\":9.99").Replace("\"shelf_code\":\"242470\"", "\"shelf_code\":null");
+        var r = await tools.ExecuteAsync(ChatTools.ChangeItemNow, In(big));
+        Assert.Contains("\"result\":\"not changed\"", r.Json);
+        Assert.Empty(asked);
     }
 
     [Fact]

@@ -1,0 +1,58 @@
+eStream Assistant - store PC update: add a vendor to an item (Costco = Vendor ID 23)
+===================================================================================
+Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
+It builds on the shelf code update (store-pc-shelf-code.txt, done 2026-11-30, shelf-code-report.txt).
+
+WHY
+When a Costco receipt records an item's shelf code (Costco's item number), the owner wants the item linked to
+Vendor ID 23 "CostCo" too. On the item editor's Vendor tab, typing a number in "Current Vendor ID" + TAB adds a
+VendorItems row for that vendor. The item's other vendor rows stay (only "Remove Vendor" removes one).
+
+WHAT THE APP SENDS (app v0.2.12 and later)
+The changes CSV has one more column at the end:
+  UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode,VendorID
+VendorID is a whole number (1-99999) to ADD. Blank = no change. The app only sends it when the item doesn't
+have that vendor yet (SELECT VendorID FROM VendorItems WHERE ItemBarcode = <UPC>). It usually comes with a
+ShelfCode on the same row, but can come alone.
+Today's scripts ignore the column. The app reads every saved item back, so a row whose vendor wasn't added
+shows "Unverified: Vendor 23 isn't on the item" instead of Saved.
+
+THE CHANGE
+Back up Invoke-EsCsv.ps1 and Set-EsItem.ps1 as *.bak-vendor first.
+
+1. Find the box first (map tools, nothing typed): on the Vendor tab, the EDIT next to "Current Vendor ID".
+   Write down what eStream does after number + TAB: does "Current Vendor Name" fill in? Does a pop-up appear?
+   Does the Shelf (Re-order) Code box change? (It must not; if it does, type the vendor BEFORE the shelf code.)
+
+2. Set-EsItem.ps1
+   - New parameter: [Nullable[int]]$VendorId. Not part of $Fields / Norm / the decimal DB read.
+   - Vendor tab (x-offset 77), the same visit as the shelf code. Find the "Current Vendor ID" label (exactly one on
+     screen, else stop) and its EDIT (Get-EditOnRow).
+   - Type the number + TAB; close any OK pop-up. Check that "Current Vendor Name" shows a name (not blank) - a
+     blank name means the vendor doesn't exist: stop, Failed "Vendor <id> not found in eStream".
+   - Changes text: "VendorID +<id>".
+   - Never press "Remove Vendor" or "Edit Vendor".
+   - After Save: SELECT COUNT(*) FROM VendorItems WHERE ItemBarcode = <UPC> AND VendorID = <id> (read-only).
+     0 = Unverified, message "VendorID <id> is not in VendorItems". Also re-check the shelf code if one was sent.
+
+3. Invoke-EsCsv.ps1
+   - Read the VendorID column when present. Blank = no change. Not a whole number from 1 to 99999 ->
+     Skipped "Bad VendorID '<value>'".
+   - Drop it when the item already has that vendor (the VendorItems query above). A row whose only values are
+     already there -> Skipped "Already has these values".
+   - A row with only a VendorID is NOT "No values to change".
+   - Pass it to Set-EsItem.ps1 as -VendorId.
+
+TEST IT (needs the owner's OK; TEST item A 2999990000011, test vendor 164 "ZZ TEST VENDOR")
+Note what vendors TEST item A has first (SELECT VLineID, VendorID FROM VendorItems WHERE ItemBarcode = 2999990000011).
+1. Dry run, CSV:
+     UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode,VendorID
+     2999990000011,,,,,,,,,,,164
+   If item A already has 164: expect Skipped "Already has these values" (that is the test of step 3's drop rule);
+   then use the row below for the save test instead.
+2. Save a vendor item A doesn't have yet. Use 164 only if item A doesn't have it; never add Costco (23) or
+   another real vendor to the test item without the owner's OK. -> Saved, VendorItems has the new row,
+   the old rows are still there, and the shelf code is still ZZTESTA.
+3. Ask the owner whether to leave the new row or remove it by hand ("Remove Vendor" on that row in eStream).
+4. An old-format CSV (no VendorID column) still works exactly as before.
+Write the results in a report as before (RESULT lines, exact messages, anything the app should know).

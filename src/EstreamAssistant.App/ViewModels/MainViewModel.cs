@@ -123,7 +123,7 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task DryRun()
     {
         var r = await Task.Run(() => _pending.DryRunAsync());
-        Add(r.Passed ? FeedKind.App : FeedKind.Error, r.Summary + (r.Passed ? " Check the list, then press SAVE." : ""));
+        Add(r.Passed ? FeedKind.App : FeedKind.Error, r.Summary + (r.Passed ? " Check the list, then press SAVE." : ""), issueDetails: ProblemRows(_pending.Rows));
         _chat.AddContextNote($"[dry run by the owner at {DateTime.Now:HH:mm}, nothing saved] {r.Summary} Rows: {RowsNote(_pending.Rows)}");
         RefreshPending();
     }
@@ -153,7 +153,8 @@ public sealed partial class MainViewModel : ObservableObject
                 // Say which rows, so Claude can't mix this SAVE up with an earlier one (test 2, B5).
                 _chat.AddContextNote($"[SAVE pressed at {DateTime.Now:HH:mm}: stopped at the check, NOTHING saved] {dry.Summary} Rows: {RowsNote(_pending.Rows)}");
                 _log.Info($"SAVE stopped at the check, nothing saved. {dry.Summary} Rows: {RowsNote(_pending.Rows)}");
-                Add(FeedKind.Error, dry.Summary + " Nothing was saved. Fix or remove the rows marked in the list, then press SAVE again.");
+                Add(FeedKind.Error, dry.Summary + " Nothing was saved. Fix or remove the rows marked in the list, then press SAVE again.",
+                    issueDetails: ProblemRows(_pending.Rows));
                 return;
             }
             _chat.AddContextNote($"[SAVE pressed at {DateTime.Now:HH:mm}: check passed, asking the owner] {dry.Summary}");
@@ -177,7 +178,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_pending.Labels is { Count: > 0 } lq)
             after += $" {lq.Count} shelf label{(lq.Count == 1 ? "" : "s")} to print (Reports > Shelf labels to print)"
                      + (newLabels > 0 ? $", {newLabels} new." : ".");
-        Add(r.Ok ? FeedKind.App : FeedKind.Error, after);
+        Add(r.Ok ? FeedKind.App : FeedKind.Error, after, issueDetails: ProblemRows(_pending.Rows));
         _chat.AddContextNote($"[SAVE at {DateTime.Now:HH:mm}: saved by the owner] {r.Summary} Rows: {RowsNote(rows)}");
         RefreshPending();
         // The item card may show old values now.
@@ -185,6 +186,11 @@ public sealed partial class MainViewModel : ObservableObject
             await LookupUpcAsync(CurrentItem.UpcText, fromScan: false);
         RunFinished?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>For the Bugs list: each row that didn't work, with the engine's reason (one per line).</summary>
+    internal static string ProblemRows(IReadOnlyList<ChangeRow> rows) => string.Join("\n", rows
+        .Where(r => r.Status is RowStatus.Skipped or RowStatus.Failed or RowStatus.Unknown or RowStatus.Unverified)
+        .Select(r => $"- {r.Description} ({r.Upc}): {r.ChangesText} | {r.Status}: {r.Message}"));
 
     /// <summary>"ITEM A: Price $99.00 → $99.49 (Skipped: …)" for each row, for Claude's notes and the log.</summary>
     internal static string RowsNote(IReadOnlyList<ChangeRow> rows) =>
@@ -221,6 +227,21 @@ public sealed partial class MainViewModel : ObservableObject
         if (_workRows == 0) { WorkingDetail = $"elapsed {(int)e.TotalMinutes}:{e.Seconds:00}"; return; }
         WorkingDetail = $"{_workRows} item{(_workRows == 1 ? "" : "s")} · elapsed {(int)e.TotalMinutes}:{e.Seconds:00}" +
             (_pending.Executor.DrivesEStream ? $" · usually {_workRows * 10}–{_workRows * 20 + 10} s" : "");
+    }
+
+    /// <summary>
+    /// The one-item list behind Claude's change_item_now: same "don't touch the mouse" overlay and eStream check as
+    /// SAVE, and the History tab reloads afterwards.
+    /// </summary>
+    public void WatchDirect(PendingChanges direct)
+    {
+        direct.WorkStarted += (_, w) => OnUi(() => StartWorking(w));
+        direct.WorkFinished += (_, w) => OnUi(() =>
+        {
+            StopWorking();
+            if (w.IsSave) RunFinished?.Invoke(this, EventArgs.Empty);
+        });
+        direct.DryRunBlocker = _pending.DryRunBlocker;
     }
 
     /// <summary>The overlay for other engine work (stock sheets). Safe from any thread.</summary>
@@ -864,9 +885,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    private void Add(FeedKind kind, string text, IReadOnlyList<FeedChoice>? choices = null)
+    private void Add(FeedKind kind, string text, IReadOnlyList<FeedChoice>? choices = null, string issueDetails = "")
     {
-        if (kind == FeedKind.Error) _log.Issues?.Add("Assistant", text);
+        if (kind == FeedKind.Error) _log.Issues?.Add("Assistant", issueDetails.Length == 0 ? text : text + "\n" + issueDetails);
         Feed.Add(new FeedMessage(kind, text, choices));
         while (Feed.Count > 500) Feed.RemoveAt(0);
     }

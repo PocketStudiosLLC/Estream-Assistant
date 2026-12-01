@@ -109,6 +109,8 @@ public sealed class MockChangeExecutor(IItemRepository repo, string? resultsFold
             Min = D("Min") ?? i.Min,
             Max = D("Max") ?? i.Max,
             ShelfCode = c.TryGetValue("ShelfCode", out var sc) && sc.Length > 0 ? sc : i.ShelfCode,
+            VendorIds = c.TryGetValue("VendorID", out var vid) && int.TryParse(vid, CultureInfo.InvariantCulture, out var v) && !i.VendorIds.Contains(v)
+                ? [.. i.VendorIds, v] : i.VendorIds,
             LastUpdated = DateTime.Now,
         };
     }

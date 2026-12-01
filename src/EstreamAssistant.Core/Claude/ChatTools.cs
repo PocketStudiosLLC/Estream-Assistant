@@ -24,6 +24,7 @@ public static class ChatTools
     public const string CalcPrice = "calc_price";
     public const string StageChanges = "stage_changes";
     public const string StageShelfCodes = "stage_shelf_codes";
+    public const string ChangeItemNow = "change_item_now";
     public const string RunDryRun = "run_dry_run";
     public const string StockCountPreview = "stock_count_preview";
     public const string CreateStockSheet = "create_stock_sheet";
@@ -126,9 +127,34 @@ public static class ChatTools
               "rows":{"type":"array","description":"One entry per item.","items":{"type":"object","properties":{
                 "upc":{"type":"string","description":"The item's UPC as returned by lookup_item or find_items."},
                 "shelf_code":{"type":"string","description":"The new shelf code, e.g. '242470'. Up to 20 characters, no commas or quotes."},
+                "vendor_id":{"type":["integer","null"],"description":"A vendor to ADD with it (23 = Costco, for a Costco item number); null = none."},
                 "reason":{"type":"string","description":"Short reason in the owner's words."}
-              },"required":["upc","shelf_code","reason"],"additionalProperties":false}}
+              },"required":["upc","shelf_code","vendor_id","reason"],"additionalProperties":false}}
             },"required":["rows"],"additionalProperties":false}
+            """, Strict: false),
+        // Not strict (grammar size). Claude can't save with it on its own: the APP asks the owner Yes/No in its own window
+        // first, and only their Yes runs it (dry run, then save, for this one item).
+        new(ChangeItemNow,
+            "Change ONE item in eStream right away, without the Pending changes list. Use it when the owner asks for a change to a " +
+            "single item (\"change the shelf code for PITA BITES to 242470\", \"make Coke 2L $3.79\"). The app itself asks the owner " +
+            "\"May I use the mouse and keyboard?\" with Yes/No; only their Yes changes eStream (a dry run, then the save, about a minute). " +
+            "Don't ask in the chat first. Give the NEW values; null for every field that stays. For several items, or anything from a receipt, " +
+            "use stage_changes instead. Large changes (price or case cost over 50%) are refused here: stage them instead.",
+            """
+            {"type":"object","properties":{
+              "upc":{"type":"string","description":"The item's UPC as returned by lookup_item or find_items."},
+              "price":{"type":["number","null"],"description":"New selling price for the 'for' quantity."},
+              "for":{"type":["integer","null"]},
+              "case_cost":{"type":["number","null"]},
+              "deposit":{"type":["integer","null"],"description":"Deposit code from get_codes; 0 = none."},
+              "levy":{"type":["integer","null"],"description":"Fee/levy code from get_codes; 0 = none."},
+              "on_hand":{"type":["number","null"]},
+              "min":{"type":["number","null"]},
+              "max":{"type":["number","null"]},
+              "shelf_code":{"type":["string","null"],"description":"New Shelf (Re-order) Code; for Costco items, Costco's item number."},
+              "vendor_id":{"type":["integer","null"],"description":"A vendor to ADD to the item, e.g. 23 = Costco; existing vendors stay."},
+              "reason":{"type":"string","description":"Short reason in the owner's words."}
+            },"required":["upc","price","for","case_cost","deposit","levy","on_hand","min","max","shelf_code","vendor_id","reason"],"additionalProperties":false}
             """, Strict: false),
         new(RunDryRun,
             "Run a dry run of the whole Pending changes list: the engine types each change into eStream and then exits WITHOUT saving, " +

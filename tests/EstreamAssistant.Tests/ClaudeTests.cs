@@ -64,7 +64,8 @@ public class ChatToolsTests
     [Fact]
     public void No_write_tools_exist()
     {
-        // Spec S3: Claude must never be able to save or post on its own.
+        // Spec S3: Claude must never be able to save or post on its own. change_item_now only runs after the owner's
+        // Yes in the app's own window (ChangesTests: One_item_changes_right_away_only_after_the_owners_yes).
         var names = ChatTools.All.Select(t => t.Name).ToArray();
         Assert.DoesNotContain(names, n => n.Contains("apply") || n.Contains("save") || n.Contains("post") || n.Contains("publish"));
     }

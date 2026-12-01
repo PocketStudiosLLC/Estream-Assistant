@@ -93,6 +93,9 @@ public sealed class AppSettings
     /// <summary>The folder the last CSV was saved to (Export buttons open there). Empty = Downloads.</summary>
     public string LastCsvFolder { get; set; } = "";
 
+    /// <summary>eStream's Vendor ID for Costco ("CostCo", 23): added to an item when a Costco receipt records its shelf code. 0 = don't.</summary>
+    public int CostcoVendorId { get; set; } = 23;
+
     // Scanner
     public int ScanMaxInterKeyMs { get; set; } = 40;
     public int ScanMinDigits { get; set; } = 6;
