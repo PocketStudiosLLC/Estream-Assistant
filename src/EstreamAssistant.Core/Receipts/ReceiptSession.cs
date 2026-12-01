@@ -157,9 +157,8 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     /// The receipt name as printed and with its short words written out ("SOFT CR CHSE" and "SOFT CREAM CHEESE"):
     /// each item keeps its best score, top 4.
     /// </summary>
-    internal async Task<IReadOnlyList<ItemMatch>> FindByNameAsync(string text, CancellationToken ct)
+    internal async Task<IReadOnlyList<ItemMatch>> FindByNameAsync(string text, CancellationToken ct, int top = 4)
     {
-        const int top = 4;
         var all = new List<ItemMatch>((await lookup.FindAsync(text, top, ct).ConfigureAwait(false)).Matches);
         foreach (var variant in Abbreviations.Variants(text))
             all.AddRange((await lookup.FindAsync(variant, top, ct).ConfigureAwait(false)).Matches);
@@ -342,9 +341,43 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                     Upc = l.Item!.Upc.ToString(CultureInfo.InvariantCulture),
                     CaseCost = l.NewCaseCost,
                     Price = includePrice ? l.ProposedPrice : null,
+                    ShelfCode = ShelfCodeToRecord(l),
                     Reason = $"{(l.Input.PriceOnly ? "Price list" : "Receipt")}{(Title.Length > 0 ? " " + Title : "")}, line {n}"
                         + (includePrice && l.Rule is not null ? $", {l.Rule.Text}" : ""),
                 });
+            }
+        }
+        return list;
+    }
+
+    /// <summary>Stores whose receipts print the store's Shelf Code (their own item number) instead of a UPC (test 3: Costco).</summary>
+    public static bool PrintsShelfCodes(string store) => store.Contains("costco", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The receipt's code for this line when it should become the item's Shelf Code in eStream: a Costco row matched to
+    /// an item (by barcode, name or the owner's pick) whose shelf code isn't that item number yet. Null otherwise.
+    /// </summary>
+    public string? ShelfCodeToRecord(ReceiptLine l)
+    {
+        if (!PrintsShelfCodes(Store) || l.Item is not { Inactive: false } item || l.Input.Skipped) return null;
+        var code = l.Input.Code?.Trim() ?? "";
+        if (code.Length is 0 or > 9 || !code.All(char.IsAsciiDigit)) return null;
+        if (code.TrimStart('0') == item.Upc.ToString(CultureInfo.InvariantCulture)) return null; // the printed code is its UPC
+        return Changes.ChangeValidator.SameShelfCode(item.ShelfCode, code) ? null : code.TrimStart('0');
+    }
+
+    /// <summary>Shelf code changes for the chosen lines (one per item).</summary>
+    public IReadOnlyList<ChangeRequest> ShelfCodeRequests(IEnumerable<int> lineNumbers)
+    {
+        var list = new List<ChangeRequest>();
+        lock (_gate)
+        {
+            foreach (var n in lineNumbers)
+            {
+                if (!_lines.TryGetValue(n, out var l) || ShelfCodeToRecord(l) is not { } code) continue;
+                var upc = l.Item!.Upc.ToString(CultureInfo.InvariantCulture);
+                if (list.Any(r => r.Upc == upc)) continue;
+                list.Add(new ChangeRequest { Upc = upc, ShelfCode = code, Reason = $"Receipt{(Title.Length > 0 ? " " + Title : "")}, line {n}: shelf code" });
             }
         }
         return list;
@@ -499,6 +532,7 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         // The printed code can be a UPC or the store's Shelf Code (test 3: Costco item numbers are shelf codes, and
         // Costco's 1019 HALF & HALF is also the UPC/PLU of PROPANE). One hit = matched; several = the owner picks.
         string? codeProblem = null;
+        int farOff = 0;
         if (item is null && input.Code?.Trim() is { Length: > 0 } code)
         {
             var hits = new List<(Item Item, string How)>();
@@ -524,22 +558,23 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         }
         if (item is null && codeProblem is null && input.Text.Trim().Length > 0)
         {
-            var found = await FindByNameAsync(input.Text, ct).ConfigureAwait(false);
-            candidates = found.Select(m => new ReceiptCandidate(m.Item.Upc, m.Item.Description, m.MatchPercent)).ToList();
+            // A short name ("SOFT CR CHSE") matches loosely, but the price on the receipt is still right: an item whose
+            // cost is nowhere near it isn't this one. Fetch more than are shown, so dropping those still leaves some.
+            var named = new List<(ItemMatch Match, Item? Item)>();
+            foreach (var m in await FindByNameAsync(input.Text, ct, top: 8).ConfigureAwait(false))
+                named.Add((m, await lookup.Repository.GetByBarcodeAsync(m.Item.Upc, ct).ConfigureAwait(false)));
+            var paid = input.CasePrice ?? input.UnitPrice;
+            var near = named.Where(n => CostIsNear(paid, n.Item)).Take(4).ToList();
+            farOff = named.Count - named.Count(n => CostIsNear(paid, n.Item));
+            var found = near.Select(n => n.Match).ToList();
             if (FuzzyMatcher.IsConfident(found))
             {
                 var best = await lookup.LookupUpcAsync(found[0].Item.Upc.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false);
                 item = best.Item;
                 matchedBy = $"name {found[0].MatchPercent}%";
             }
-        }
-
-        if (item is null && codeProblem is null && candidates.Count > 0)
-        {
-            // Name matches only carry the name: fetch each item so the owner can tell them apart.
-            var full = new List<(ReceiptCandidate, Item?)>();
-            foreach (var c in candidates) full.Add((c, await lookup.Repository.GetByBarcodeAsync(c.Upc, ct).ConfigureAwait(false)));
-            candidates = WithFacts(full, input);
+            var asCandidates = near.Select(n => (new ReceiptCandidate(n.Match.Item.Upc, n.Match.Item.Description, n.Match.MatchPercent), n.Item)).ToList();
+            candidates = item is null ? WithFacts(asCandidates, input) : asCandidates.Select(c => c.Item1).ToList();
         }
 
         if (item is null)
@@ -551,7 +586,8 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                 QtyAssumed = QtyOf(input).Assumed,
                 Candidates = candidates,
                 Warnings = [codeProblem ?? (candidates.Count > 0
-                    ? "Pick the item."
+                    ? "Pick the item." + FarOffText(farOff, input)
+                    : farOff > 0 ? $"No item with that name costs near {Money((input.CasePrice ?? input.UnitPrice)!.Value)}. Scan its barcode, or add it in eStream."
                     : "No match. Scan its barcode, or add it in eStream.")],
             };
 
@@ -669,6 +705,28 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         }
         return (1, true);
     }
+
+    /// <summary>
+    /// How far the receipt's price can be from an item's cost for a name match to still count: up to 2½ times it,
+    /// or down to 40% of it. A receipt line at $4.50 isn't an item that costs $55.20.
+    /// </summary>
+    internal const decimal MaxCostRatio = 2.5m;
+
+    /// <summary>
+    /// The price paid is near one of the item's costs: the case, one pack, or one unit (Superstore sells the single
+    /// bag that eStream has in a case of 12). True when either isn't known.
+    /// </summary>
+    internal static bool CostIsNear(decimal? paid, Item? item)
+    {
+        if (paid is not > 0 || item is null) return true;
+        var costs = new List<decimal> { item.CaseCost, item.UnitCost };
+        if (item.PacksPerCase > 1 && item.CaseCost > 0) costs.Add(item.CaseCost / item.PacksPerCase);
+        costs.RemoveAll(c => c <= 0);
+        return costs.Count == 0 || costs.Any(c => paid.Value / c is var r && r <= MaxCostRatio && r >= 1 / MaxCostRatio);
+    }
+
+    private static string FarOffText(int farOff, ReceiptLineInput input) => farOff == 0 ? ""
+        : $" {farOff} more with that name cost far from {Money((input.CasePrice ?? input.UnitPrice)!.Value)}, so they aren't shown.";
 
     /// <summary>Adds each candidate's facts and marks the one whose case cost is closest to the receipt's price.</summary>
     private static List<ReceiptCandidate> WithFacts(IReadOnlyList<(ReceiptCandidate Candidate, Item? Item)> found, ReceiptLineInput input)

@@ -17,8 +17,8 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private readonly ScanDetector _scanner;
     private readonly DispatcherTimer _eStreamTimer;
-    // Tab order: Assistant, Pending, Stock counts, Reports, History, Settings.
-    private const int PendingTab = 1;
+    // Tab order: Assistant, Building, Stock counts, Reports, History, Settings.
+    private const int PendingTab = 1; // "Building" (its Pending changes box holds Run and SAVE)
     private const int CountsTab = 2;
     private const int HistoryTab = 4;
 
@@ -74,6 +74,14 @@ public partial class MainWindow : Window
             });
         }
         if (vm.PendingReceipts is { } zooming) HookReceiptZoom(zooming);
+        // A receipt Claude has read, or an item the owner looked up: the Building tab. Costs added there: its Pending changes box.
+        vm.BuildingRequested += (_, id) => Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            Tabs.SelectedIndex = PendingTab;
+            vm.PendingReceipts?.Show(id);
+        });
+        vm.ItemShownRequested += (_, _) => { if (Tabs.SelectedIndex != CountsTab) Tabs.SelectedIndex = PendingTab; };
+        if (vm.PendingReceipts is { } exporting) exporting.PickSaveFile = name => PickCsvSaveFile(vm, name, "Export stock sheet");
         if (vm.PendingReceipts is { } renaming)
             renaming.PropertyChanged += (_, e) =>
             {
@@ -82,11 +90,7 @@ public partial class MainWindow : Window
             };
         if (vm.Reports is { } reports)
         {
-            reports.PickSaveFile = name =>
-            {
-                var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "CSV file (*.csv)|*.csv", FileName = name, Title = "Export report" };
-                return dlg.ShowDialog(this) == true ? dlg.FileName : null;
-            };
+            reports.PickSaveFile = name => PickCsvSaveFile(vm, name, "Export report");
             reports.PrintReport = r => ReportPrinter.Print(this, r);
             reports.Confirm = text => MessageBox.Show(this, text, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
             reports.ConfirmAction = (title, intro, lines, ok, mustType) => ConfirmActionWindow.Ask(this, title, intro, lines, ok, mustType);
@@ -114,7 +118,7 @@ public partial class MainWindow : Window
         };
         DragEnter += OnDragOver;
         DragOver += OnDragOver;
-        DragLeave += (_, _) => DropText.Text = DropHint;
+        DragLeave += (_, _) => DropOverlay.Visibility = Visibility.Collapsed;
         Drop += OnDrop;
         vm.Confirm = (title, text) =>
             MessageBox.Show(this, text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
@@ -176,7 +180,6 @@ public partial class MainWindow : Window
         return style;
     }
 
-    private const string DropHint = "Drop a receipt photo, PDF or CSV here, or paste it (Ctrl+V)";
 
     private static string[] DroppedReceipts(IDataObject data) =>
         data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files
@@ -187,13 +190,14 @@ public partial class MainWindow : Window
     {
         bool ok = !_vm.IsWorking && DroppedReceipts(e.Data).Length > 0;
         e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
-        DropText.Text = ok ? "Let go to add the receipt (it's sent when you press Send)" : DropHint;
+        DropText.Text = "Let go to add the receipt (it's sent when you press Send)";
+        DropOverlay.Visibility = ok ? Visibility.Visible : Visibility.Collapsed;
         e.Handled = true;
     }
 
     private async void OnDrop(object sender, DragEventArgs e)
     {
-        DropText.Text = DropHint;
+        DropOverlay.Visibility = Visibility.Collapsed;
         e.Handled = true;
         if (_vm.IsWorking) return;
         var files = DroppedReceipts(e.Data);
@@ -266,7 +270,7 @@ public partial class MainWindow : Window
             _vm.ScanText = "";
             if (Tabs.SelectedIndex == PendingTab && _vm.PendingReceipts is not null)
             {
-                // Pending tab: the scan answers the question being asked (e.g. the barcode for row 4).
+                // Building tab: the scan answers the question being asked (e.g. the barcode for row 4), else shows the item.
                 await _vm.PendingReceipts.HandleScanAsync(code);
                 return;
             }
@@ -276,7 +280,7 @@ public partial class MainWindow : Window
                 await _vm.Counts.HandleScanAsync(code);
                 return;
             }
-            Tabs.SelectedIndex = 0;
+            // Anywhere else: the item box on the Building tab (LookupUpc switches to it).
             await _vm.HandleScanAsync(code);
             return;
         }
@@ -401,11 +405,29 @@ public partial class MainWindow : Window
     private Point? _dragFrom;
     private Point _dragOffset;
 
+    /// <summary>A Save dialog for a CSV that opens in the folder the last CSV went to (else Downloads), and remembers the new one.</summary>
+    private string? PickCsvSaveFile(MainViewModel vm, string name, string title)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "CSV file (*.csv)|*.csv",
+            DefaultExt = ".csv",
+            FileName = name,
+            Title = title,
+            InitialDirectory = vm.Settings.CsvFolder,
+        };
+        if (dlg.ShowDialog(this) != true) return null;
+        vm.Settings.RememberCsvFolder(dlg.FileName);
+        return dlg.FileName;
+    }
+
     private void HookReceiptZoom(PendingReceiptsViewModel pending)
     {
         var scroll = PendingPictureScroll;
+        // The wheel scrolls the receipt up and down (the ScrollViewer does that); Ctrl + wheel zooms.
         scroll.PreviewMouseWheel += (_, e) =>
         {
+            if ((Keyboard.Modifiers & ModifierKeys.Control) == 0) return;
             e.Handled = true;
             ZoomReceiptAt(pending, pending.Zoom * (e.Delta > 0 ? 1.2 : 1 / 1.2), e.GetPosition(scroll));
         };

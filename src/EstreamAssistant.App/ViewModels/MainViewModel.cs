@@ -278,12 +278,28 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void StartEdit()
+    private async Task StartEdit()
     {
         if (CurrentItem is null) return;
-        Edit = CurrentItem.Item.Inactive ? null : new ItemEditViewModel(CurrentItem.Item, _settings,
-            _pending.Rows.FirstOrDefault(r => r.Upc == CurrentItem.Item.Upc)?.Request);
-        if (Edit is null) Add(FeedKind.App, "This item is inactive, so it can't be changed.");
+        var item = CurrentItem.Item;
+        if (item.Inactive) { Edit = null; Add(FeedKind.App, "This item is inactive, so it can't be changed."); return; }
+        var category = _settings.MarginSource == Core.Pricing.MarginSource.Category ? await CategoryOfAsync(item.CategoryId) : null;
+        if (CurrentItem?.Item.Upc != item.Upc) return; // another item was scanned meanwhile
+        Edit = new ItemEditViewModel(item, _settings, _pending.Rows.FirstOrDefault(r => r.Upc == item.Upc)?.Request, category);
+    }
+
+    /// <summary>eStream's categories (with their target GP%), read once.</summary>
+    private IReadOnlyDictionary<int, CategoryInfo>? _categories;
+
+    private async Task<CategoryInfo?> CategoryOfAsync(int categoryId)
+    {
+        if (categoryId == 0) return null;
+        if (_categories is null)
+        {
+            try { _categories = (await _lookup.Repository.GetCategoriesAsync()).GroupBy(c => c.Id).ToDictionary(g => g.Key, g => g.First()); }
+            catch (Exception ex) { _log.Error("Reading the categories failed", ex); return null; }
+        }
+        return _categories.GetValueOrDefault(categoryId);
     }
 
     /// <summary>U5: change the New values of a pending row (opens the item card's form with them filled in).</summary>
@@ -292,7 +308,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (row is null || IsWorking) return;
         await LookupUpcAsync(row.UpcText, fromScan: false);
-        if (CurrentItem?.Item.Upc == row.Upc) StartEdit();
+        if (CurrentItem?.Item.Upc == row.Upc) await StartEdit();
     }
 
     [RelayCommand]
@@ -345,8 +361,8 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _usageText = "";
 
     public string ChatPlaceholder => IsChatBusy ? "Claude is working… (Esc or Stop to cancel)"
-        : HasAttachments ? "Press Send to read the receipt, or say what to do, e.g. \"30% markup on the chips\""
-        : "Ask Claude, e.g. \"what's the price of lays cucumber?\"";
+        : HasAttachments ? "Press Send to have Claude read the receipt (it then goes to the Building tab)"
+        : "Ask Claude, or drop or paste a receipt photo, PDF or CSV here";
 
     public SettingsViewModel Settings { get; }
     public HistoryViewModel? History { get; init; }
@@ -375,7 +391,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string DataSourceName => _lookup.Repository.SourceName;
     /// <summary>Hidden while the item card's change form is open, to leave room for the pending list.</summary>
-    public bool HasScanList => ScanList.Count > 0 && Edit is null && !ShowReceipt;
+    public bool HasScanList => ScanList.Count > 0 && Edit is null;
 
     public async Task InitializeAsync()
     {
@@ -498,44 +514,8 @@ public sealed partial class MainViewModel : ObservableObject
         _longChatOffered = false;
         RetryText = null;
         Add(FeedKind.App, "Started a new chat. Claude has forgotten the earlier messages." +
-            (HasReceipt ? " The receipt table stays open; attach the receipt again if Claude needs to read it." : ""));
+            "");
         FocusChatBoxRequested?.Invoke(this, EventArgs.Empty);
-    }
-
-    /// <summary>Copies the whole feed as plain text (for problem reports). Single messages can be selected and copied too.</summary>
-    [RelayCommand]
-    private void CopyChat()
-    {
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"eStream Assistant {AppVersion.Display}, chat copied {DateTime.Now:yyyy-MM-dd h:mm tt}");
-        foreach (var m in Feed)
-        {
-            var who = m.Kind switch
-            {
-                FeedKind.Owner => "You",
-                FeedKind.Assistant => "Claude",
-                FeedKind.Error => "Error",
-                _ => "App",
-            };
-            sb.AppendLine();
-            sb.Append($"[{m.TimeText}] {who}:");
-            if (m.Attachments.Count > 0) sb.Append($" (attached: {string.Join(", ", m.Attachments.Select(a => a.Name))})");
-            sb.AppendLine();
-            if (m.Text.Length > 0) sb.AppendLine(m.Text.TrimEnd());
-            if (m.Status.Length > 0) sb.AppendLine($"({m.Status})");
-            foreach (var c in m.Choices)
-                sb.AppendLine(c.Detail.Length > 0 ? $"  {c.Number}. {c.Label} ({c.Detail})" : $"  {c.Number}. {c.Label}");
-        }
-        try
-        {
-            System.Windows.Clipboard.SetText(sb.ToString());
-            Add(FeedKind.App, "Chat copied. Paste it with Ctrl+V.");
-        }
-        catch (System.Runtime.InteropServices.ExternalException ex)
-        {
-            _log.Error("Copy chat failed", ex);
-            Add(FeedKind.Error, "Couldn't copy: another program is using the clipboard. Try again.");
-        }
     }
 
     // Spec 7.4: suggest a new chat once a chat gets long (every request re-sends the whole chat).
@@ -612,7 +592,7 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 _longChatOffered = true;
                 Add(FeedKind.App, $"This chat has {_chatTurns} messages, so each new message costs more (Claude re-reads the whole chat). " +
-                    "If you're moving on to something else, press New chat. Pending changes stay.");
+                    "If you're moving on to something else, press New chat. Pending changes on the Building tab keep their list.");
             }
             var choices = ChoiceParser.Parse(result.Text)
                 .Select(c => new FeedChoice(c.Number, c.Label, c.Detail, ParseUpc(c.Detail), ForClaude: true))
@@ -654,6 +634,8 @@ public sealed partial class MainViewModel : ObservableObject
             _chatCts = null;
             FocusChatBoxRequested?.Invoke(this, EventArgs.Empty);
         }
+        // Claude has read a receipt: the work on it (barcodes, costs, the stock sheet) happens on the Building tab.
+        MoveReceiptToBuilding();
     }
 
     /// <summary>A turn that didn't go through is rolled back, so its receipts go back in the tray.</summary>
@@ -783,6 +765,29 @@ public sealed partial class MainViewModel : ObservableObject
         FocusScanBoxRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>The owner looked up an item (scan, scan box, a pick in the chat): the window shows the Building tab's item box.</summary>
+    public event EventHandler? ItemShownRequested;
+
+    /// <summary>Shows an item in the item box without a chat message (a barcode that answered a receipt row).</summary>
+    public async Task ShowItemCardAsync(string code)
+    {
+        try
+        {
+            var r = await _lookup.LookupUpcAsync(code);
+            if (r.Item is null) return;
+            CurrentItem = new ItemCardViewModel(r.Item, r.Note, _codes);
+            _ = CurrentItem.LoadContextAsync(_lookup);
+        }
+        catch (Exception ex) { _log.Error($"UPC lookup failed for {code}", ex); }
+    }
+
+    /// <summary>The markup/margin "Price from cost" uses for this item (Settings > Pricing).</summary>
+    public async Task<Core.Pricing.DefaultRule> RuleForAsync(Item item)
+    {
+        var category = _settings.MarginSource == Core.Pricing.MarginSource.Category ? await CategoryOfAsync(item.CategoryId) : null;
+        return Core.Pricing.DefaultPricing.For(_settings.MarginSource, _settings.DefaultPricingMode, _settings.DefaultMarkupPct, category);
+    }
+
     private async Task<Item?> LookupUpcAsync(string code, bool fromScan)
     {
         IsBusy = true;
@@ -799,7 +804,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             CurrentItem = new ItemCardViewModel(r.Item, r.Note, _codes);
             _ = CurrentItem.LoadContextAsync(_lookup);
-            ShowReceipt = false; // a scan or search: show the item card (the receipt stays open)
+            ItemShownRequested?.Invoke(this, EventArgs.Empty);
             var line = $"{(fromScan ? "Scanned" : "Found")}: {r.Item.Description} ({r.Item.Upc}) {CurrentItem.PriceText}";
             if (r.Item.Inactive) line += "  [INACTIVE]";
             if (r.Note is not null) line += $"\n{r.Note}";

@@ -18,6 +18,8 @@ public partial class App : Application
 {
     private Mutex? _singleInstance;
     private AppLog? _log;
+    /// <summary>Stops background work (the Muse share export) when the app closes.</summary>
+    private readonly CancellationTokenSource _closing = new();
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -56,7 +58,7 @@ public partial class App : Application
         };
 
         var secrets = new DpapiSecretStore(paths.ApiKeyFile);
-        var settingsVm = new SettingsViewModel(settings, paths, secrets, _log);
+        var settingsVm = new SettingsViewModel(settings, paths, secrets, _log) { LoadCategories = ct => repo.GetCategoriesAsync(ct) };
         var usage = new UsageTracker(paths.UsageFile, m => settings.ModelPrices.GetValueOrDefault(m));
         ScriptRunner.Log = _log.Info;
         IChangeExecutor executor = settings.Executor == ExecutorKind.PowerShell
@@ -112,6 +114,9 @@ public partial class App : Application
             : Directory.CreateDirectory(Path.Combine(paths.Root, "mock-engine", "Receipts")).FullName;
         var receiptFolder = new ReceiptFolder(receiptInbox, _log);
         var reports = new ReportService(lookup, () => settings.ProtectedSheets, () => counts.Sheets, _log);
+        // Read-only CSV snapshots for Meta Muse in a shared OneDrive folder (off when the folder setting is empty).
+        var muse = new Core.Sharing.MuseShare(reports, lookup, () => settings.MuseShareFolder, _log);
+        settingsVm.Muse = muse;
         // Phase C 3.4: queue the shelf label list in eStream (Add-EsLabelBatch.ps1).
         Core.Labels.ILabelExecutor labelExecutor = real
             ? new Core.Labels.PowerShellLabelExecutor(settings.EngineFolder, paths.RunsFolder, _log)
@@ -138,6 +143,11 @@ public partial class App : Application
             },
         };
         mainVm.UseReceipts(receipt, new ReceiptIngest(new WpfImageShrinker()), receiptFolder, counts, savedReceipts);
+        // The Building tab: its item box and cost staging use the main window's item lookup, Changes list and pricing.
+        mainVm.PendingReceipts.ShowItem = mainVm.HandleScanAsync;
+        mainVm.PendingReceipts.ShowItemCard = mainVm.ShowItemCardAsync;
+        mainVm.PendingReceipts.Changes = pending;
+        mainVm.PendingReceipts.RuleFor = mainVm.RuleForAsync;
         _log.Info(receiptFolder.Start() ? $"Watching {receiptFolder.Inbox} for receipts." : $"No receipts folder at {receiptFolder.Inbox}; not watching.");
         counts.WorkStarted += (_, what) => mainVm.ShowWorking(what, !counts.IsMock);
         counts.WorkFinished += (_, _) => mainVm.HideWorking();
@@ -153,6 +163,9 @@ public partial class App : Application
         window.Show();
 
         await mainVm.InitializeAsync();
+        // First export a couple of minutes after start (item names are loaded by then), then on the set interval.
+        _ = muse.RunAsync(TimeSpan.FromMinutes(2),
+            () => TimeSpan.FromMinutes(Math.Clamp(settings.MuseShareEveryMinutes, 5, 1440)), _closing.Token);
         await mainVm.AttachWaitingReceiptsAsync();
         if (interrupted is not null)
         {
@@ -261,7 +274,7 @@ public partial class App : Application
                     break;
                 case "--edit":
                     i--;
-                    vm.StartEditCommand.Execute(null);
+                    await vm.StartEditCommand.ExecuteAsync(null);
                     break;
                 case "--attach":
                     // --attach "C:\path\receipt.jpg"  (puts it in the tray, like a drop)
@@ -432,6 +445,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _log?.Info("Exiting.");
+        _closing.Cancel();
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

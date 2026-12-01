@@ -142,7 +142,7 @@ public sealed class ClaudeChatService : IChatService
 
     internal const string PicturesRemovedNote =
         "[receipt pictures removed to save tokens: every line of this receipt is on a posted stock sheet, or the owner finished it or saved it for later. " +
-        "Its lines are in the receipt table or in search_receipts. To look at the receipt itself again, ask the owner to attach it again.]";
+        "Its lines are in search_receipts. To look at the receipt itself again, ask the owner to attach it again.]";
     internal const string PictureRemovedMark = "[picture removed]";
 
     /// <summary>

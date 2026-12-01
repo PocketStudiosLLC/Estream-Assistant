@@ -287,7 +287,7 @@ public sealed class PendingChanges
                 if (!byUpc.TryGetValue(r.Upc, out var res))
                     return r with { Status = RowStatus.Failed, Message = "The engine returned no result for this row." };
                 var status = res.MappedStatus;
-                var msg = res.Message.Length > 0 ? res.Message : res.Status;
+                var msg = OldEngineShelfCode(r, res) ?? (res.Message.Length > 0 ? res.Message : res.Status);
                 if (status == RowStatus.Unknown) msg = $"Unknown engine status \"{res.Status}\". {res.Message}".Trim();
                 if (batch && status == RowStatus.DryRunOk) msg = "Price batch dry run OK (the batch was made, checked and deleted).";
                 return r with { Status = status, Message = msg, EngineStatus = res.Status };
@@ -401,7 +401,7 @@ public sealed class PendingChanges
                     continue;
                 }
                 var status = res.MappedStatus;
-                var msg = res.Message.Length > 0 ? res.Message : res.Status;
+                var msg = OldEngineShelfCode(r, res) ?? (res.Message.Length > 0 ? res.Message : res.Status);
                 if (status == RowStatus.Applied)
                 {
                     // The app reads the values back too (F4.5). The engine already did; this is a second check.
@@ -585,12 +585,28 @@ public sealed class PendingChanges
         }
     }
 
+    /// <summary>
+    /// An engine from before the shelf code update ignores the ShelfCode column, so a shelf-code-only row comes back
+    /// "No values to change". Says what to do instead.
+    /// </summary>
+    internal static string? OldEngineShelfCode(ChangeRow r, EngineResult res) =>
+        res.MappedStatus == RowStatus.Skipped && r.Fields.Count > 0 && r.Fields.All(f => f.Field == ChangeField.ShelfCode)
+        && res.Message.Contains("No values", StringComparison.OrdinalIgnoreCase)
+            ? "The store PC can't save shelf codes yet. Give it docs/store-pc-shelf-code.txt."
+            : null;
+
     internal static string? ReadBackMismatch(Item? item, IReadOnlyList<FieldChange> fields)
     {
         if (item is null) return "Saved, but the item can't be read back from the database.";
         var bad = new List<string>();
         foreach (var f in fields)
         {
+            if (f.Field == ChangeField.ShelfCode)
+            {
+                if (!ChangeValidator.SameShelfCode(item.ShelfCode, f.New))
+                    bad.Add($"Shelf code is '{item.ShelfCode.Trim()}', expected {f.New} (the store PC may need docs/store-pc-shelf-code.txt)");
+                continue;
+            }
             decimal actual = f.Field switch
             {
                 ChangeField.Price => item.Price,

@@ -103,8 +103,8 @@ public static class ReceiptQuestions
                 return new(l.Number, QuestionKind.ScanBarcode, $"Scan the barcode for {row}: {printed}",
                     "No eStream item matches this row. If it isn't in eStream yet, add it there first, or leave the row out.");
             case ReceiptLineStatus.NeedsChoice:
-                return new(l.Number, QuestionKind.PickItem, $"Pick the item for {row}: {printed}, or scan its barcode",
-                    "More than one eStream item could be this.");
+                return new(l.Number, QuestionKind.PickItem, $"For {row}, is {printed} one of these?",
+                    "If it's new or not listed, scan its barcode.");
         }
         if (l.Item is not { } item)
             return new(l.Number, QuestionKind.ScanBarcode, $"Scan the barcode for {row}: {printed}", "This row has no eStream item yet.");
@@ -140,4 +140,32 @@ public static class ReceiptQuestions
 
     private static string Quote(string s) => s.Trim().Length == 0 ? "" : $"'{s.Trim()}'";
     private static string N(decimal v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+}
+
+/// <summary>What's wrong with a receipt row, for its colour on the Building tab (the picture and the rows).</summary>
+public enum ReceiptIssue
+{
+    /// <summary>Red: no eStream item for sure (scan its barcode, or pick it).</summary>
+    NotFound,
+    /// <summary>Green: Claude couldn't read the price or a number (blurry): check it on the receipt.</summary>
+    Unreadable,
+    /// <summary>Blue: anything else (units, a check).</summary>
+    Other,
+}
+
+public static class ReceiptIssues
+{
+    /// <summary>The issue for a row: its question first, else a price that wasn't read. Null = nothing to show.</summary>
+    public static ReceiptIssue? Of(ReceiptLine l, ReceiptQuestion? q) => q?.Kind switch
+    {
+        QuestionKind.ScanBarcode or QuestionKind.PickItem => ReceiptIssue.NotFound,
+        QuestionKind.ReadLine or QuestionKind.Quantity => ReceiptIssue.Unreadable,
+        not null => ReceiptIssue.Other,
+        null when NoPriceRead(l) => ReceiptIssue.Unreadable,
+        _ => null,
+    };
+
+    /// <summary>A row with an item but no price read off the receipt (blurry): its cost can't be updated.</summary>
+    public static bool NoPriceRead(ReceiptLine l) => !l.Input.Skipped && !l.Input.PriceOnly && l.Status != ReceiptLineStatus.Unreadable
+        && l.Item is not null && l.Input.CasePrice is null && l.Input.UnitPrice is null && l.Input.LineTotal is null;
 }

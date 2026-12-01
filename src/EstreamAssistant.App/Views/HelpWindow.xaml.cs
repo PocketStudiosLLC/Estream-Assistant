@@ -25,13 +25,17 @@ public partial class HelpWindow : Window
     public static IReadOnlyList<HelpSection> TabSections { get; } = new HelpSection[]
     {
         new("Assistant tab",
-            "The main screen. Talk to Claude here: type a question in the chat box, or add a photo or PDF of a receipt. " +
-            "Scan or type in the box at the very top to look up an item. Price and cost changes wait in Pending changes " +
-            "until you press SAVE.",
+            "The chat. Type a question for Claude, or drop, paste or Attach a receipt photo, PDF or CSV into the box and press Send. " +
+            "Once Claude has read a receipt, the app takes you to the Building tab.",
             []),
-        new("Pending tab",
-            "Receipts you saved for later. Open one when you have the goods. The app asks one thing at a time " +
-            "(scan this barcode, pick this item) and highlights that row on the receipt. Then press Make stock sheet. " +
+        new("Building tab",
+            "Where receipts become stock sheets. The app asks one thing at a time (scan this barcode, is it one of these?) " +
+            "and highlights that row on the receipt: yellow = barcode not found, green = a price or number Claude couldn't read, " +
+            "blue = anything else. Scan a barcode to see the item's cost, UPC and stock in the item box; Change… there " +
+            "adds a change. Tick rows and press Add ticked to changes to update their costs. New prices and costs wait in " +
+            "Pending changes under the item box: press SAVE to put them in eStream. On a Costco receipt, an item found without its Costco number gets it as its Shelf Code: that change goes to Pending changes with the stock sheet. Receipt, Stock Sheet and Split pick " +
+            "what the box shows; Split shows the receipt on top and the stock sheet below. Then press Make stock sheet, " +
+            "or Export CSV to save the stock sheet as a file. " +
             "Press Done to put the receipt away, or Delete to throw it out. This tab doesn't use Claude.",
             []),
         new("Stock counts tab",
@@ -47,7 +51,8 @@ public partial class HelpWindow : Window
             "what changed and when.",
             []),
         new("Settings tab",
-            "The app's setup: the Claude key, how prices end (like .99), which Claude to use, and the eStream connection. " +
+            "The app's setup: the margin \"Price from cost\" uses (one flat % or each category's target in eStream), " +
+            "how prices end (like .99), the Claude key, which Claude to use, and the eStream connection. " +
             "You won't need it day to day.",
             []),
         new("The lights and buttons at the top",
@@ -59,7 +64,7 @@ public partial class HelpWindow : Window
             "tab) puts the new numbers into eStream's stock.",
             ["Make a stock sheet from my counts", "Show me the open stock sheets"]),
         new("What's SAVE?",
-            "Nothing Claude suggests changes eStream by itself. New prices and costs wait in Pending changes on the Assistant tab. " +
+            "Nothing Claude suggests changes eStream by itself. New prices and costs wait in Pending changes on the Building tab. " +
             "Check them, then press SAVE to put them in eStream.",
             []),
     }.Select(x => x with { Group = TheTabs }).ToList();
@@ -67,7 +72,7 @@ public partial class HelpWindow : Window
     public static IReadOnlyList<HelpSection> AllSections { get; } =
     [
         new("Look up an item",
-            "Scan a barcode or type a UPC or name in the box at the top. The item card shows its price, cost, deposit, stock and margin.",
+            "Scan a barcode or type a UPC or name in the box at the top. The item box on the Building tab shows its price, cost, deposit, stock and margin.",
             ["What's the price of Lays Classic 235g?", "Look up 060410079591"]),
         new("Check stock",
             "Ask how many of something you have. Stock is what eStream says is on hand.",
@@ -76,29 +81,28 @@ public partial class HelpWindow : Window
             "Get every item with a brand or word in its name, with a count.",
             ["Show me all the Lays items", "How many Pepsi items do we carry?"]),
         new("Change prices and costs",
-            "Ask for new prices, \"2 for\" deals, case costs, deposits or eco fees. Changes go into Pending changes first; " +
+            "Ask for new prices, \"2 for\" deals, case costs, deposits or eco fees. Changes go in Pending changes (Building tab) first; " +
             "check them, then press SAVE to put them in eStream.",
             ["Set Coke 2L to $3.79", "Make Kraft Dinner 2 for $4", "Change the case cost of Pepsi 2L to $21.60"]),
         new("Work out a price",
             "Claude does markup and margin math for you, and can round to your price endings (set in Settings).",
             ["What should I charge with a 30% markup on a $4.29 cost?", "Price Doritos at a 35% margin"]),
         new("Run (a dry run)",
-            "The Run button under Pending changes types the changes into eStream to check they'd work, then throws them away: nothing is saved. " +
+            "The Run button in Pending changes types the changes into eStream to check they'd work, then throws them away: nothing is saved. " +
             "SAVE does the same check by itself, then asks you before putting the changes in eStream. " +
             "Don't touch the mouse or keyboard while it runs.",
             ["Do a dry run of the pending changes"]),
         new("Receipts and invoices",
-            "Drop, paste or add a photo or PDF of a supplier receipt. Claude reads each line, matches it to your items and shows new " +
-            "unit costs. You can then update costs or set prices from it. A CSV opens straight away without Claude: receipt lines " +
+            "Drop, paste or Attach a photo or PDF of a supplier receipt in the chat box. Claude reads each line and matches it to your items, " +
+            "then the receipt goes to the Building tab, where you update costs and make the stock sheet. A CSV opens straight away without Claude: receipt lines " +
             "(costs and a stock sheet) or a supplier's price list such as LDB (new costs only). A CSV with several receipts asks which one. Short words on receipts (CR CHSE = CREAM CHEESE) are " +
             "written out to find the item. Add your own in receipt-abbreviations.txt in the app's folder, " +
             "one per line like CHSE = CHEESE, then restart the app.",
-            ["Update the costs from this receipt", "Put a 30% markup on the chips from this receipt"]),
-        new("Save a receipt for later",
-            "When a receipt has rows you need to check (a barcode to scan, a quantity to read off the goods), press \"Save for later\" " +
-            "on the receipt. It moves to the Pending tab with its pictures. Open it there when you have the goods: the app asks for " +
+            ["Read this receipt", "What did this receipt cost in total?"]),
+        new("Finish a receipt on the Building tab",
+            "Receipts wait on the Building tab until you're done. Open one when you have the goods: the app asks for " +
             "what's missing one row at a time (\"Scan the barcode for row 4 on the receipt\"), with that row highlighted on the receipt, " +
-            "then makes the stock sheet. Press Done when it's finished, or Delete if you won't use it. The Pending tab doesn't use Claude. Claude can still answer questions about saved receipts, " +
+            "then makes the stock sheet. Press Done when it's finished, or Delete if you won't use it. The Building tab doesn't use Claude. Claude can still answer questions about these receipts, " +
             "like what you paid, without the picture.",
             ["What did we pay for Lays on the last receipt?"]),
         new("Stock counts",

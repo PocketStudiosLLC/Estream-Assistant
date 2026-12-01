@@ -6,12 +6,13 @@ namespace EstreamAssistant.Core.Changes;
 
 /// <summary>
 /// The changes CSV the engine reads (TEMPLATE-changes.csv, spec 8.4):
-/// UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force. Empty cell = no change.
+/// UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode. Empty cell = no change.
+/// ShelfCode (last, text) needs the store-PC update in docs/store-pc-shelf-code.txt; older scripts ignore the column.
 /// UTF-8 without BOM, CRLF line endings. Only the fields that really change are written.
 /// </summary>
 public static class ChangesCsv
 {
-    public const string Header = "UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force";
+    public const string Header = "UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode";
 
     public static string Write(IEnumerable<ChangeRow> rows)
     {
@@ -29,7 +30,8 @@ public static class ChangesCsv
               .Append(F(ChangeField.OnHand, "0.##")).Append(',')
               .Append(F(ChangeField.Min, "0.##")).Append(',')
               .Append(F(ChangeField.Max, "0.##")).Append(',')
-              .Append(r.ForceConfirmed ? "Y" : "")
+              .Append(r.ForceConfirmed ? "Y" : "").Append(',')
+              .Append(r.Fields.FirstOrDefault(x => x.Field == ChangeField.ShelfCode)?.New ?? "")
               .Append("\r\n");
         }
         return sb.ToString();

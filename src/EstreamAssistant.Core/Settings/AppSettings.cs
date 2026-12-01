@@ -76,8 +76,22 @@ public sealed class AppSettings
     // Pricing
     public PricingMode DefaultPricingMode { get; set; } = PricingMode.Markup;
     public decimal DefaultMarkupPct { get; set; } = 30;
+    /// <summary>Flat = the default above for every item; Category = each item's category target GP% in eStream.</summary>
+    public MarginSource MarginSource { get; set; } = MarginSource.Flat;
     /// <summary>Allowed price endings in cents, e.g. [29, 49, 79, 99]. Empty = no ending rule.</summary>
     public List<int> PriceEndings { get; set; } = [];
+
+    // Sharing with Meta Muse
+    /// <summary>
+    /// Folder the app writes read-only CSV snapshots to for Meta Muse (a OneDrive folder Muse can read).
+    /// %VARIABLES% are expanded. Empty = off. Its parent folder must already exist.
+    /// </summary>
+    public string MuseShareFolder { get; set; } = @"%USERPROFILE%\OneDrive\Desktop\Muse Share\EstreamAssistant";
+    /// <summary>How often the share folder is updated, in minutes.</summary>
+    public int MuseShareEveryMinutes { get; set; } = 60;
+
+    /// <summary>The folder the last CSV was saved to (Export buttons open there). Empty = Downloads.</summary>
+    public string LastCsvFolder { get; set; } = "";
 
     // Scanner
     public int ScanMaxInterKeyMs { get; set; } = 40;

@@ -489,7 +489,7 @@ public sealed class ToolExecutor
                 {
                     receipt = r.Title,
                     date = r.Saved.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    state = r.Finished is null ? $"saved for later on the Pending tab, {r.NeedsOwner} line(s) need the owner" : "finished",
+                    state = r.Finished is null ? $"on the Building tab, {r.NeedsOwner} line(s) need the owner" : "finished",
                     lines = r.Lines.Count,
                 }),
                 next = all.Count == 0 ? "No receipts are saved yet." : "Search with item words, a code or a UPC to see the lines.",

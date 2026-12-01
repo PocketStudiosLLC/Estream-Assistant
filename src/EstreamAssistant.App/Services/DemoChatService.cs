@@ -51,7 +51,7 @@ public sealed class DemoChatService(ToolExecutor tools) : IChatService
                 _receiptRead = true;
                 var n = input["lines"].GetArrayLength();
                 return Reply(progress, result.IsError ? "The lines file was refused: " + result.Json
-                    : $"I read {n} lines from the receipt (from a test file, not the picture). Check the receipt table.\n\n(Demo reply: no API key used.)");
+                    : $"I read {n} lines from the receipt (from a test file, not the picture). It's going to the Building tab.\n\n(Demo reply: no API key used.)");
             }
             await tools.ExecuteAsync(ChatTools.ShowReceiptLines, Args(new
             {
@@ -72,7 +72,7 @@ public sealed class DemoChatService(ToolExecutor tools) : IChatService
             }), ct);
             _receiptRead = true;
             reply = "I read 6 lines from the invoice. 3 are matched and ready, line 4's quantity × price doesn't match its total, " +
-                    "line 2 could be more than one item (pick it in the receipt table), and line 6 is unreadable, so check it on the paper.\n\n" +
+                    "line 2 could be more than one item (pick it on the Building tab), and line 6 is unreadable, so check it on the paper.\n\n" +
                     "Tell me the markup you want, e.g. \"30% markup on the chips\".\n\n(Demo reply: no API key used.)";
         }
         else if (_receiptRead && text.Contains("markup", StringComparison.OrdinalIgnoreCase))

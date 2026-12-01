@@ -108,6 +108,7 @@ public sealed class MockChangeExecutor(IItemRepository repo, string? resultsFold
             OnHand = D("OnHand") ?? i.OnHand,
             Min = D("Min") ?? i.Min,
             Max = D("Max") ?? i.Max,
+            ShelfCode = c.TryGetValue("ShelfCode", out var sc) && sc.Length > 0 ? sc : i.ShelfCode,
             LastUpdated = DateTime.Now,
         };
     }

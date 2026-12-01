@@ -315,6 +315,28 @@ public class ReceiptSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Name_matches_whose_cost_is_far_from_the_receipt_price_are_left_out()
+    {
+        // Both are "SOFT CREAM CHEESE"; the receipt paid $4.50, so the $55.20 one isn't it.
+        var tub = new Item { Upc = 6820000031, Description = "SOFT CREAM CHEESE 250G", Price = 6.99m, PacksPerCase = 1, UnitsPerPack = 1, CaseCost = 4.20m, UnitCost = 4.20m };
+        var bulk = new Item { Upc = 6820000032, Description = "SOFT CREAM CHEESE 3KG", Price = 79.99m, PacksPerCase = 1, UnitsPerPack = 1, CaseCost = 55.20m, UnitCost = 55.20m };
+        var (s, _) = Make([tub, bulk]);
+        var line = (await s.SetLinesAsync("Costco", [L(1, "SOFT CR CHSE", casePrice: 4.50m)]))[0];
+        Assert.Equal(tub.Upc, line.Item?.Upc);
+
+        // Only the far one has the name: nothing is offered, and the line says why.
+        var (s2, _) = Make([bulk]);
+        var none = (await s2.SetLinesAsync("Costco", [L(1, "SOFT CR CHSE", casePrice: 4.50m)]))[0];
+        Assert.Equal(ReceiptLineStatus.NoMatch, none.Status);
+        Assert.Contains("near $4.50", none.Warnings.Single());
+
+        // A single bag of something eStream has by the case of 12 is near its unit cost: still offered.
+        Assert.True(ReceiptSession.CostIsNear(4.50m, new Item { Upc = 1, Description = "x", PacksPerCase = 1, UnitsPerPack = 12, CaseCost = 55.20m, UnitCost = 4.60m }));
+        Assert.True(ReceiptSession.CostIsNear(null, bulk));
+        Assert.True(ReceiptSession.CostIsNear(4.50m, new Item { Upc = 2, Description = "no cost yet" }));
+    }
+
+    [Fact]
     public void Abbreviations_give_one_name_per_extra_meaning_and_the_owners_words_come_first()
     {
         var a = ReceiptAbbreviations.BuiltIn;

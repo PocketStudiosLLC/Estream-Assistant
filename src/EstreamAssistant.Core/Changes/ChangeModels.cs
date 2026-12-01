@@ -16,6 +16,8 @@ public sealed record ChangeRequest
     public decimal? OnHand { get; init; }
     public decimal? Min { get; init; }
     public decimal? Max { get; init; }
+    /// <summary>Shelf (Re-order) Code on the item's Vendor tab (Inventory.VendorCode), e.g. a Costco item number.</summary>
+    public string? ShelfCode { get; init; }
     public string Reason { get; init; } = "";
 
     /// <summary>Overlays the non-null fields of <paramref name="newer"/> on this request.</summary>
@@ -29,11 +31,12 @@ public sealed record ChangeRequest
         OnHand = newer.OnHand ?? OnHand,
         Min = newer.Min ?? Min,
         Max = newer.Max ?? Max,
+        ShelfCode = newer.ShelfCode ?? ShelfCode,
         Reason = string.IsNullOrWhiteSpace(newer.Reason) ? Reason : newer.Reason,
     };
 }
 
-public enum ChangeField { Price, For, CaseCost, Deposit, Levy, OnHand, Min, Max }
+public enum ChangeField { Price, For, CaseCost, Deposit, Levy, OnHand, Min, Max, ShelfCode }
 
 /// <summary>One field going from Now to New, e.g. Price $4.29 → $4.79.</summary>
 public sealed record FieldChange(ChangeField Field, string Now, string New, decimal NowValue, decimal NewValue)
@@ -43,6 +46,7 @@ public sealed record FieldChange(ChangeField Field, string Now, string New, deci
         ChangeField.CaseCost => "Case cost",
         ChangeField.OnHand => "On hand",
         ChangeField.Levy => "Fee/levy",
+        ChangeField.ShelfCode => "Shelf code",
         _ => Field.ToString(),
     };
 

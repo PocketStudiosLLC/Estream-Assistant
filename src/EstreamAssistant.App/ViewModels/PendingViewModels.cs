@@ -24,6 +24,27 @@ public sealed class PendingRowViewModel(ChangeRow row)
     public bool GmDrops => Row.GmNew < Row.GmNow;
     public string WarningsText => string.Join("\n", Row.Warnings.Select(w => "⚠ " + w));
 
+    // The simple view on the Building tab: what changes, one per line, and only what needs the owner.
+    public string SimpleChanges => Row.Fields.Count == 0 ? "Nothing to change"
+        : string.Join("\n", Row.Fields.Select(f => $"{f.Label}: {f.Now} → {f.New}"));
+    public string SimpleStatus => Row.Status switch
+    {
+        RowStatus.Staged => "Ready",
+        RowStatus.DryRunOk => "Checked",
+        RowStatus.Applied => "Saved",
+        RowStatus.Skipped => "Skipped",
+        RowStatus.Failed => "Failed",
+        _ => "Check",
+    };
+    public string ProblemText => string.Join("\n", new[]
+    {
+        Row.Status is RowStatus.Skipped or RowStatus.Failed or RowStatus.Unverified ? Message : "",
+        string.Join("\n", Row.Warnings),
+        GmDrops ? GmText : "",
+    }.Where(x => !string.IsNullOrWhiteSpace(x)));
+    /// <summary>Everything else, on hover.</summary>
+    public string DetailsText => string.Join("\n", new[] { $"UPC {UpcText}", ReasonText, GmText, Message }.Where(x => !string.IsNullOrWhiteSpace(x)));
+
     public string StatusText => Row.Status switch
     {
         RowStatus.Staged => "Needs dry run",
@@ -48,12 +69,15 @@ public sealed class PendingRowViewModel(ChangeRow row)
 public sealed partial class ItemEditViewModel : ObservableObject
 {
     private readonly AppSettings _settings;
+    private readonly CategoryInfo? _category;
 
     /// <param name="pending">The item's pending change, if it has one: the form starts from those New values.</param>
-    public ItemEditViewModel(Item item, AppSettings settings, ChangeRequest? pending = null)
+    /// <param name="category">The item's category in eStream (its target GP% is used when Settings say so).</param>
+    public ItemEditViewModel(Item item, AppSettings settings, ChangeRequest? pending = null, CategoryInfo? category = null)
     {
         Item = item;
         _settings = settings;
+        _category = category;
         EditsPending = pending is not null;
         _price = (pending?.Price ?? item.Price).ToString("0.00", CultureInfo.InvariantCulture);
         _for = (pending?.For ?? item.For).ToString("0", CultureInfo.InvariantCulture);
@@ -82,8 +106,10 @@ public sealed partial class ItemEditViewModel : ObservableObject
     [ObservableProperty] private string _reason;
     [ObservableProperty] private string _message = "";
 
-    public string PriceFromCostLabel =>
-        $"{(_settings.DefaultPricingMode == PricingMode.Markup ? "Markup" : "Margin")} {_settings.DefaultMarkupPct:0.##}%";
+    /// <summary>The markup/margin for this item: the flat default, or its category's target GP% (Settings > Pricing).</summary>
+    public DefaultRule Rule => DefaultPricing.For(_settings.MarginSource, _settings.DefaultPricingMode, _settings.DefaultMarkupPct, _category);
+
+    public string PriceFromCostLabel => Rule.Label;
 
     /// <summary>Fills Price from the unit cost with the default markup/margin and price endings.</summary>
     public void PriceFromCost()
@@ -92,9 +118,10 @@ public sealed partial class ItemEditViewModel : ObservableObject
         var unit = Item.SellCost;
         if (unit <= 0) { Message = "This item has no cost in eStream."; return; }
         int qty = int.TryParse(For, out var f) && f >= 1 ? f : Item.For;
-        var r = PricingCalculator.Calculate(unit * qty, _settings.DefaultPricingMode, _settings.DefaultMarkupPct, _settings.PriceEndings);
+        var rule = Rule;
+        var r = rule.Calculate(unit * qty, _settings.PriceEndings);
         Price = r.Price.ToString("0.00", CultureInfo.InvariantCulture);
-        Message = $"Cost per item {unit:C} × {qty} with {PriceFromCostLabel.ToLowerInvariant()} = {r.Price:C} (GM {r.GmPct:0.#}%).";
+        Message = $"Cost per item {unit:C} × {qty} with {rule.Mode.ToString().ToLowerInvariant()} {rule.Pct:0.##}% = {r.Price:C} (GM {r.GmPct:0.#}%).";
     }
 
     /// <summary>Builds the request, or returns an error message for the owner.</summary>

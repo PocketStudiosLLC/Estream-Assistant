@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -35,9 +37,28 @@ public sealed partial class SavedReceiptCardViewModel(SavedReceipt record) : Obs
     public StatusLevel Level => IsDone ? StatusLevel.Ok : Record.NeedsOwner > 0 ? StatusLevel.Warn : StatusLevel.Unknown;
 }
 
-/// <summary>A row of the saved receipt highlighted on its picture: the band from Top to Bottom percent.</summary>
-public sealed partial class HighlightViewModel(int line, double top, double bottom, string tip, bool exact = false) : ObservableObject
+public static class IssueBrushes
 {
+    private static readonly Color Yellow = Color.FromRgb(0xF5, 0xC5, 0x42), Green = Color.FromRgb(0x30, 0xA4, 0x6C), Blue = Color.FromRgb(0x3E, 0x8B, 0xFF);
+    private static Color Of(ReceiptIssue i) => i switch { ReceiptIssue.NotFound => Yellow, ReceiptIssue.Unreadable => Green, _ => Blue };
+    private static Brush Make(Color c, byte alpha) { var b = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)); b.Freeze(); return b; }
+    public static Brush Stroke(ReceiptIssue i) => Make(Of(i), 0xFF);
+    public static Brush Fill(ReceiptIssue i) => Make(Of(i), 0x38);
+    public static Brush StrongFill(ReceiptIssue i) => Make(Of(i), 0x66);
+    public static Brush Tint(ReceiptIssue i) => Make(Of(i), 0x26);
+
+    public static ReceiptIssue? IssueOf(ReceiptLine l, ReceiptQuestion? q) => ReceiptIssues.Of(l, q);
+    public static bool NoPriceRead(ReceiptLine l) => ReceiptIssues.NoPriceRead(l);
+}
+
+/// <summary>A row of the saved receipt highlighted on its picture: the band from Top to Bottom percent.</summary>
+public sealed partial class HighlightViewModel(int line, double top, double bottom, string tip, bool exact = false,
+    ReceiptIssue issue = ReceiptIssue.Other) : ObservableObject
+{
+    public ReceiptIssue Issue { get; } = issue;
+    public Brush Stroke { get; } = IssueBrushes.Stroke(issue);
+    public Brush Fill { get; } = IssueBrushes.Fill(issue);
+    public Brush StrongFill { get; } = IssueBrushes.StrongFill(issue);
     // A little extra above and below: Claude's place is an estimate; the text reader's is exact, so just a sliver.
     private static double Pad(bool exact, double top, double bottom) => exact ? (bottom - top) * 0.15 : 0.8;
     public int Line { get; } = line;
@@ -76,6 +97,29 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
           + (Line.ReceivedMath.Contains('×') || Line.ReceivedMath.Contains("owner") ? $" ({Line.ReceivedMath})" : "")
         : "";
     public bool NeedsYou => Question is not null;
+    public ReceiptIssue? Issue { get; } = onSheet.Yes ? null : IssueBrushes.IssueOf(line, question);
+    public Brush Tint => Issue is { } i ? IssueBrushes.Tint(i) : Brushes.Transparent;
+    public Brush Edge => Issue is { } i ? IssueBrushes.Stroke(i) : Brushes.Transparent;
+
+    /// <summary>Ticked: its new case cost (and a price from cost) goes to Pending changes with "Add ticked to changes".</summary>
+    [ObservableProperty] private bool _isChecked;
+    public bool CanCheck => Line.CanStageCost;
+    public string CostText
+    {
+        get
+        {
+            if (Line.Item is not { } i || Line.UnitCost is not { } uc) return IssueBrushes.NoPriceRead(Line) ? "No price read: check it on the receipt." : "";
+            var change = Line.CostChangePct is { } p && p != 0 ? $" ({(p > 0 ? "+" : "")}{p:0.#}%)" : " (same)";
+            var cost = Line.NewCaseCost is { } cc ? $"Case cost {i.CaseCost.ToString("C2", Ca)} → {cc.ToString("C2", Ca)}" : $"Unit cost {uc.ToString("C2", Ca)}";
+            var price = Line.ProposedPrice is { } pp ? $"  ·  price {i.Price.ToString("C2", Ca)} → {pp.ToString("C2", Ca)}" : $"  ·  price {i.Price.ToString("C2", Ca)}";
+            return cost + change + price;
+        }
+    }
+    /// <summary>The receipt's code, when it should become the item's Shelf Code in eStream (Costco).</summary>
+    public string? NewShelfCode { get; init; }
+    public string ShelfCodeText => NewShelfCode is { } c && Line.Item is { } i
+        ? $"Shelf code {(i.ShelfCode.Trim().Length == 0 ? "none" : i.ShelfCode.Trim())} → {c}"
+        : "";
     public bool IsLeftOut => Line.Input.Skipped && !onSheet.Yes;
     public string StatusText => onSheet.Yes ? "On sheet" : Line.Input.Skipped ? "Left out" : Question is null
         ? (Line.Status == ReceiptLineStatus.Inactive ? "Inactive" : "Ready")
@@ -94,7 +138,7 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
 }
 
 /// <summary>
-/// The Pending tab: receipts saved for later. Opening one shows its pictures beside the stock sheet rows, and takes
+/// The Pending tab: receipts saved for later. Opening one shows its pictures and the stock sheet rows (one or both), and takes
 /// the owner through what's missing one row at a time (scan a barcode, type a quantity, check a row), with the row
 /// highlighted on the receipt. Nothing here uses Claude, so it costs no tokens. Making the stock sheet goes through
 /// the same confirmation as everywhere else; posting stays on the Stock counts tab.
@@ -115,6 +159,22 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     /// <summary>Reads the text lines on the receipt pictures (Windows' text reader; replaced in tests and demos).</summary>
     public Func<IReadOnlyList<ImageSource?>, Task<IReadOnlyList<OcrLine>>>? ReadText { get; init; }
     private IReadOnlyList<ReceiptQuestion> _questions = [];
+    /// <summary>The tick boxes on the rows (row number → ticked), kept while the rows are rebuilt.</summary>
+    private readonly Dictionary<int, bool> _ticks = [];
+
+    /// <summary>Set by the app: a barcode scanned with nothing waiting for one (the item box, like a scan anywhere else).</summary>
+    public Func<string, Task>? ShowItem { get; set; }
+    /// <summary>Set by the app: shows an item in the item box without a chat message (a barcode or pick that answered a row).</summary>
+    public Func<string, Task>? ShowItemCard { get; set; }
+    /// <summary>Set by the app: the Pending changes list, for "Add ticked to changes".</summary>
+    public Core.Changes.PendingChanges? Changes { get; set; }
+    /// <summary>Set by the app: the markup/margin for an item (Settings > Pricing: flat, or its category's target).</summary>
+    public Func<Core.Models.Item, Task<Core.Pricing.DefaultRule>>? RuleFor { get; set; }
+    /// <summary>Raised after rows were added to Pending changes.</summary>
+    public event EventHandler? ChangesStaged;
+
+    /// <summary>"Add ticked to changes" also sets a new price from the new cost (Settings > Pricing).</summary>
+    [ObservableProperty] private bool _stagePrices = true;
     private int _currentLine;
 
     /// <summary>Items picked for a store's codes before (shared with the Assistant tab's receipt).</summary>
@@ -137,8 +197,16 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             RefreshList();
             if (_session is not null) RefreshOpen();
             MakeStockSheetCommand.NotifyCanExecuteChanged();
+            ExportCsvCommand.NotifyCanExecuteChanged();
         });
         RefreshList();
+    }
+
+    /// <summary>Opens the receipt with this id (it was just moved here from the chat).</summary>
+    public void Show(string id)
+    {
+        RefreshList();
+        if (Receipts.FirstOrDefault(r => r.Id == id) is { } card) Selected = card;
     }
 
     /// <summary>Set by the window: a Yes/No question (title, text).</summary>
@@ -148,7 +216,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     public event EventHandler? FocusAnswerRequested;
 
     public ObservableCollection<SavedReceiptCardViewModel> Receipts { get; } = [];
-    public string TabHeader => Receipts.Count == 0 ? "  Pending  " : $"  Pending ({Receipts.Count})  ";
+    public string TabHeader => Receipts.Count == 0 ? "  Building  " : $"  Building ({Receipts.Count})  ";
     public bool HasReceipts => Receipts.Count > 0;
 
     [ObservableProperty] private SavedReceiptCardViewModel? _selected;
@@ -156,8 +224,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     public bool HasOpen => _open is not null;
     public bool ShowEmpty => !HasOpen;
     public string EmptyText => Receipts.Count == 0
-        ? "Nothing is saved for later.\n\nOn the Assistant tab, press \"Save for later\" on a receipt to finish it here: " +
-          "scan the barcodes and check the rows yourself, with the receipt beside the stock sheet. It doesn't use Claude."
+        ? "No receipts yet.\n\nDrop a receipt in the chat on the Assistant tab. Once Claude has read it, it comes here: " +
+          "scan the barcodes, check the rows, update costs and make the stock sheet."
         : _opening.Length > 0 ? _opening
         : "Pick a receipt on the left.";
     private string _opening = "";
@@ -221,15 +289,44 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     public string ZoomText => $"{Zoom * 100:0}%";
     partial void OnZoomChanged(double value) => OnPropertyChanged(nameof(ZoomText));
 
+    // ----- The receipt box: the receipt, the stock sheet, or both (receipt on top) -----
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsReceiptView), nameof(IsSheetView), nameof(IsSplitView), nameof(ShowReceiptPane), nameof(ShowSheetPane),
+        nameof(ReceiptRowHeight), nameof(SheetRowHeight), nameof(ShowZoom))]
+    private PendingView _view = PendingView.Split;
+
+    public bool IsReceiptView { get => View == PendingView.Receipt; set { if (value) ShowView(PendingView.Receipt); } }
+    public bool IsSheetView { get => View == PendingView.Sheet; set { if (value) ShowView(PendingView.Sheet); } }
+    public bool IsSplitView { get => View == PendingView.Split; set { if (value) ShowView(PendingView.Split); } }
+    public bool ShowReceiptPane => View != PendingView.Sheet;
+    public bool ShowSheetPane => View != PendingView.Receipt;
+    public GridLength ReceiptRowHeight => ShowReceiptPane ? new(1, GridUnitType.Star) : new(0);
+    public GridLength SheetRowHeight => ShowSheetPane ? new(1, GridUnitType.Star) : new(0);
+    public bool ShowZoom => ShowReceiptPane && HasPictures;
+
+    /// <summary>Shows one view, then scrolls the receipt and the rows to the row being worked on.</summary>
+    public void ShowView(PendingView view)
+    {
+        View = view;
+        // After the new layout: turning IsCurrent off and on scrolls each to it again (BringIntoView).
+        OnUi(() =>
+        {
+            foreach (var r in Rows.Where(r => r.IsCurrent).ToList()) { r.IsCurrent = false; r.IsCurrent = true; }
+            foreach (var h in Pictures.SelectMany(p => p.Highlights).Where(h => h.IsCurrent).ToList()) { h.IsCurrent = false; h.IsCurrent = true; }
+        });
+    }
+
     // The question being asked.
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasQuestion), nameof(ShowBarcode), nameof(ShowNumber), nameof(ShowYes), nameof(NumberLabel),
+    [NotifyPropertyChangedFor(nameof(HasQuestion), nameof(ShowBarcode), nameof(BarcodeLabel), nameof(ShowNumber), nameof(ShowYes), nameof(NumberLabel),
         nameof(Candidates), nameof(HasCandidates), nameof(QuestionText), nameof(QuestionDetail), nameof(StepText), nameof(ShowAllDone))]
     private ReceiptQuestion? _question;
 
     public bool HasQuestion => Question is not null;
     public bool ShowAllDone => _open is not null && Question is null;
     public bool ShowBarcode => Question?.WantsBarcode == true;
+    public string BarcodeLabel => Question?.Kind == QuestionKind.PickItem ? "New or not listed? Scan its barcode" : "Barcode (scan or type)";
     public bool ShowNumber => Question?.WantsNumber == true;
     public bool ShowYes => Question?.Kind == QuestionKind.Confirm;
     public string NumberLabel => Question?.Kind switch
@@ -331,6 +428,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasOpen));
         OnPropertyChanged(nameof(ShowEmpty));
         OnPropertyChanged(nameof(HasPictures));
+        OnPropertyChanged(nameof(ShowZoom));
         OnPropertyChanged(nameof(HasPdfOnly));
         OnPropertyChanged(nameof(NoPictures));
         OnPropertyChanged(nameof(DrawingPdf));
@@ -370,6 +468,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         for (int i = 0; i < pages.Count; i++)
             Pictures.Add(new SavedPictureViewModel(pages[i], pages.Count > 1 ? $"page {i + 1} of {pages.Count}" : ""));
         OnPropertyChanged(nameof(HasPictures));
+        OnPropertyChanged(nameof(ShowZoom));
         OnPropertyChanged(nameof(HasPdfOnly));
         OnPropertyChanged(nameof(NoPictures));
         OnPropertyChanged(nameof(DrawingPdf));
@@ -384,6 +483,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         _drawingPdf = false;
         _located = new Dictionary<int, LinePlace>();
         _questions = [];
+        _ticks.Clear();
         Question = null;
         Pictures.Clear();
         Rows.Clear();
@@ -392,12 +492,14 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasOpen));
         OnPropertyChanged(nameof(ShowEmpty));
         OnPropertyChanged(nameof(HasPictures));
+        OnPropertyChanged(nameof(ShowZoom));
         OnPropertyChanged(nameof(HasPdfOnly));
         OnPropertyChanged(nameof(NoPictures));
         OnPropertyChanged(nameof(ShowAllDone));
         FinishCommand.NotifyCanExecuteChanged();
         DeleteCommand.NotifyCanExecuteChanged();
         MakeStockSheetCommand.NotifyCanExecuteChanged();
+        ExportCsvCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>Rebuilds the rows, highlights and questions from the session. <paramref name="advanceFrom"/>: ask the next question after this row.</summary>
@@ -414,8 +516,22 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
 
         Rows.Clear();
         foreach (var l in lines)
-            Rows.Add(new SavedRowViewModel(l, _questions.FirstOrDefault(q => q.Covers(l.Number)),
-                onSheet.TryGetValue(l.Number, out var sheet) ? (true, sheet) : default) { IsCurrent = l.Number == _currentLine });
+        {
+            var row = new SavedRowViewModel(l, _questions.FirstOrDefault(q => q.Covers(l.Number)),
+                onSheet.TryGetValue(l.Number, out var sheet) ? (true, sheet) : default)
+                { IsCurrent = l.Number == _currentLine, NewShelfCode = _session?.ShelfCodeToRecord(l) };
+            // Ticked by default: ready rows whose cost changed (same cost = nothing to update).
+            row.IsChecked = row.CanCheck && (_ticks.TryGetValue(l.Number, out var t) ? t
+                : l.Status == ReceiptLineStatus.Ready && l.CostChangePct is { } pct && pct != 0);
+            _ticks[l.Number] = row.IsChecked;
+            row.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != nameof(SavedRowViewModel.IsChecked)) return;
+                _ticks[row.Number] = row.IsChecked;
+                StageTickedCommand.NotifyCanExecuteChanged();
+            };
+            Rows.Add(row);
+        }
 
         foreach (var p in Pictures) p.Highlights.Clear();
         foreach (var l in lines)
@@ -424,9 +540,11 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             bool exact = !l.Input.HasPosition;
             LinePlace? place = l.Input.HasPosition ? new LinePlace(l.Input.Picture, l.Input.Top, l.Input.Bottom)
                 : _located.TryGetValue(l.Number, out var found) ? found : null;
-            if ((q is null && l.Number != _currentLine) || place is not { } at || at.Picture > Pictures.Count) continue;
-            Pictures[at.Picture - 1].Highlights.Add(new HighlightViewModel(l.Number, at.Top, at.Bottom,
-                q?.Text ?? $"Row {l.Number}", exact) { IsCurrent = l.Number == _currentLine });
+            var issue = onSheet.ContainsKey(l.Number) ? null : IssueBrushes.IssueOf(l, q);
+            if ((issue is null && l.Number != _currentLine) || place is not { } at || at.Picture > Pictures.Count) continue;
+            var tip = q?.Text ?? (issue == ReceiptIssue.Unreadable ? $"Row {l.Number}: no price read. Check it on the receipt." : $"Row {l.Number}");
+            Pictures[at.Picture - 1].Highlights.Add(new HighlightViewModel(l.Number, at.Top, at.Bottom, tip, exact, issue ?? ReceiptIssue.Other)
+                { IsCurrent = l.Number == _currentLine });
         }
 
         OpenTitle = _open.Title;
@@ -454,12 +572,14 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         Question = null; // re-raise even when it's the same question with new numbers
         Question = question;
         MakeStockSheetCommand.NotifyCanExecuteChanged();
+        ExportCsvCommand.NotifyCanExecuteChanged();
+        StageTickedCommand.NotifyCanExecuteChanged();
         FinishCommand.NotifyCanExecuteChanged();
         DeleteCommand.NotifyCanExecuteChanged();
         if (question is not null) FocusAnswerRequested?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>A barcode scanned while the Pending tab is showing: it answers the current question.</summary>
+    /// <summary>A barcode scanned while the Building tab is showing: it answers the current question, else shows the item.</summary>
     public async Task HandleScanAsync(string code)
     {
         if (Question?.WantsBarcode == true)
@@ -470,7 +590,9 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             else FocusAnswerRequested?.Invoke(this, EventArgs.Empty);
             return;
         }
-        Status = _open is null ? "Pick a receipt first." : $"Scanned {code}, but no row on this receipt is waiting for a barcode right now.";
+        // Nothing waiting for a barcode: show the item in the item box.
+        if (ShowItem is not null) await ShowItem(code);
+        else Status = _open is null ? "Pick a receipt first." : $"Scanned {code}, but no row on this receipt is waiting for a barcode right now.";
     }
 
     [RelayCommand]
@@ -503,6 +625,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             }
             upc = found.Item.Upc;
             itemName = found.Item.Description;
+            if (ShowItemCard is not null) _ = ShowItemCard(BarcodeText.Trim());
         }
 
         Func<ReceiptLineInput, ReceiptLineInput>? change = q.Kind switch
@@ -548,9 +671,13 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         row is { IsLeftOut: true } ? ChangeAsync(row.Number, i => i with { Skipped = false }, advance: false) : Task.CompletedTask;
 
     [RelayCommand]
-    private Task Pick(ReceiptCandidateViewModel? c) =>
-        c is null ? Task.CompletedTask : ChangeAsync(Question is { } q && q.Covers(c.Line) ? q.Lines : [c.Line],
-            i => i with { Upc = c.Candidate.Upc.ToString(CultureInfo.InvariantCulture) });
+    private Task Pick(ReceiptCandidateViewModel? c)
+    {
+        if (c is null) return Task.CompletedTask;
+        var upc = c.Candidate.Upc.ToString(CultureInfo.InvariantCulture);
+        if (ShowItemCard is not null) _ = ShowItemCard(upc);
+        return ChangeAsync(Question is { } q && q.Covers(c.Line) ? q.Lines : [c.Line], i => i with { Upc = upc });
+    }
 
     /// <summary>Later: on to the next question; this one stays.</summary>
     [RelayCommand]
@@ -611,18 +738,57 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         }
     }
 
-    private bool CanMakeStockSheet() => _session is not null && _counts is { IsRunning: false }
-        && _session.Lines.Any(l => !_session.LinesOnStockSheets.ContainsKey(l.Number) && !l.Input.Skipped
-                                   && l.Item is { Inactive: false } && l.ReceivedUnits > 0 && ReceiptQuestions.For(l) is null);
+    /// <summary>The rows that can go on a stock sheet now: an item, units, nothing to ask, not on a sheet yet.</summary>
+    private List<int> ReadyLines() => _session is null ? []
+        : _session.Lines.Where(l => !_session.LinesOnStockSheets.ContainsKey(l.Number) && !l.Input.Skipped
+                                    && l.Item is { Inactive: false } && l.ReceivedUnits > 0 && ReceiptQuestions.For(l) is null)
+            .Select(l => l.Number).ToList();
+
+    private bool CanMakeStockSheet() => _session is not null && _counts is { IsRunning: false } && ReadyLines().Count > 0;
+
+    /// <summary>Set by the window: where to save a CSV (file name suggested; null = cancelled).</summary>
+    public Func<string, string?> PickSaveFile { get; set; } = _ => null;
+
+    private bool CanExportCsv() => _session is not null && ReadyLines().Count > 0;
+
+    /// <summary>
+    /// Saves the stock sheet the ready rows would make (UPC,Count: on hand + received) as a CSV, for eStream's import
+    /// screens. It doesn't make a sheet or mark the rows.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanExportCsv))]
+    private async Task ExportCsv()
+    {
+        if (_session is null || _open is null) return;
+        var session = _session;
+        var title = _open.Title;
+        var rc = await Task.Run(() => session.ToReceivedCountsAsync(ReadyLines()));
+        if (rc.Rows.Count == 0) { Status = "Nothing to export. " + string.Join(" ", rc.Problems.Take(3)); return; }
+        var name = string.Concat(title.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) || ch == ':' ? '-' : ch)).Trim();
+        var path = PickSaveFile($"{(name.Length > 0 ? name : "Receipt")} stock sheet {DateTime.Now:yyyy-MM-dd HHmm}.csv");
+        if (path is null) return;
+        try
+        {
+            // UPC,Count, CRLF, no BOM: the format eStream's import screens read.
+            await File.WriteAllTextAsync(path, CountsCsv.Write(rc.Rows), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            _log.Info($"Stock sheet CSV saved: {title} -> {path} ({rc.Rows.Count} items)");
+            var twelve = rc.Rows.Count(r => r.Upc.ToString(CultureInfo.InvariantCulture).Length == 12);
+            Status = $"Saved {Path.GetFileName(path)} ({rc.Rows.Count} item{(rc.Rows.Count == 1 ? "" : "s")})."
+                     + (_questions.Count > 0 ? $" {_questions.Count} row{(_questions.Count == 1 ? " isn't" : "s aren't")} in it yet." : "")
+                     + (twelve > 0 ? $" Check the {twelve} 12-digit barcode{(twelve == 1 ? "" : "s")} after importing it in eStream." : "");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Error($"Saving the stock sheet CSV to {path} failed", ex);
+            Status = "Couldn't save the file: " + ex.Message;
+        }
+    }
 
     /// <summary>Stage 1 for the ready rows (the owner confirms the counts first). Rows still waiting stay here for later.</summary>
     [RelayCommand(CanExecute = nameof(CanMakeStockSheet))]
     private async Task MakeStockSheet()
     {
         if (_session is null || _counts is null || _open is null) return;
-        var ready = _session.Lines.Where(l => !_session.LinesOnStockSheets.ContainsKey(l.Number) && !l.Input.Skipped
-                                              && l.Item is { Inactive: false } && l.ReceivedUnits > 0 && ReceiptQuestions.For(l) is null)
-            .Select(l => l.Number).ToList();
+        var ready = ReadyLines();
         if (_questions.Count > 0 && !Confirm("Make stock sheet",
                 $"{_questions.Count} row{(_questions.Count == 1 ? " still needs" : "s still need")} you. Make the stock sheet with the " +
                 $"{ready.Count} ready row{(ready.Count == 1 ? "" : "s")} now?\n\nThe others stay here, and can go on another sheet later."))
@@ -633,7 +799,52 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         Status = run.Ok && run.SheetId is int id
             ? $"Stock sheet {id} made ({rc.Rows.Count} item{(rc.Rows.Count == 1 ? "" : "s")}). The stock isn't added yet: post it on the Stock counts tab."
             : run.Message;
+        // Costco item numbers the items don't have yet: the stock sheet only holds UPC and count, so the shelf codes go
+        // to Pending changes (the item's Vendor tab) for SAVE.
+        if (run.Ok && Changes is not null && session.ShelfCodeRequests(ready) is { Count: > 0 } codes)
+        {
+            var staged = (await Changes.StageAsync(codes)).Count(o => o.Staged);
+            if (staged > 0)
+            {
+                Status += $" {staged} shelf code{(staged == 1 ? " is" : "s are")} in Pending changes: press SAVE.";
+                ChangesStaged?.Invoke(this, EventArgs.Empty);
+            }
+        }
         RefreshOpen(advanceFrom: 0);
+    }
+
+    private List<int> TickedLines() => Rows.Where(r => r.IsChecked && r.CanCheck).Select(r => r.Number).ToList();
+
+    private bool CanStageTicked() => _session is not null && Changes is not null && TickedLines().Count > 0;
+
+    /// <summary>
+    /// F5.6 on the Building tab: the ticked rows' new case costs (and a price from the new cost, with the margin in
+    /// Settings) go to Pending changes. Nothing is saved in eStream until SAVE there.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanStageTicked))]
+    private async Task StageTicked()
+    {
+        if (_session is null || Changes is null) return;
+        var numbers = TickedLines();
+        if (StagePrices && RuleFor is not null)
+        {
+            foreach (var row in Rows.Where(r => numbers.Contains(r.Number) && r.Line.Item is not null))
+            {
+                var rule = await RuleFor(row.Line.Item!);
+                _session.ApplyPriceRule([row.Number], new PriceRule(rule.Mode, rule.Pct, ApplyEndings: true));
+            }
+        }
+        var requests = _session.ToRequests(numbers, includePrice: StagePrices);
+        if (requests.Count == 0) { Status = "Nothing to add: the ticked rows have no new cost."; return; }
+        var outcomes = await Changes.StageAsync(requests);
+        var staged = outcomes.Where(o => o.Staged).ToList();
+        var skipped = outcomes.Where(o => !o.Staged).ToList();
+        foreach (var n in numbers) _ticks[n] = false;
+        Save();
+        Status = (staged.Count > 0 ? $"Added {staged.Count} row{(staged.Count == 1 ? "" : "s")} to Pending changes below. Press SAVE to put them in eStream." : "")
+            + string.Concat(skipped.Take(3).Select(o => $" Skipped {o.Description}: {o.Message}"));
+        RefreshOpen();
+        if (staged.Count > 0) ChangesStaged?.Invoke(this, EventArgs.Empty);
     }
 
     private bool CanFinish() => _open is not null;
@@ -651,7 +862,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         var warning = done ? "" :
             (notOnSheet > 0 ? $"\n\n{notOnSheet} row{(notOnSheet == 1 ? " isn't" : "s aren't")} on a stock sheet, so that stock won't be added." : "") +
             (sheetsToPost.Count > 0 ? $"\n\nStock sheet {string.Join(", ", sheetsToPost)} isn't posted yet: post it on the Stock counts tab." : "");
-        if (!Confirm("Receipt done", $"Take {_open.Title} off the Pending tab and file it in Receipts\\Done?{warning}"))
+        if (!Confirm("Receipt done", $"Take {_open.Title} off the Building tab and file it in Receipts\\Done?{warning}"))
             return;
         try
         {
@@ -686,7 +897,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
                   $"{(waiting.Count == 1 ? "it" : "them")} in eStream (Inventory > Stock Sheets) so nobody posts {(waiting.Count == 1 ? "it" : "them")} by mistake."
                 : "") +
             (posted.Count > 0 ? $"\n\n{Sheets(posted)} already posted: that stock stays added." : "");
-        if (!Confirm("Delete receipt", $"Delete {_open.Title} from the Pending tab? Your answers for it are lost and Claude can't look up its prices any more.{note}"))
+        if (!Confirm("Delete receipt", $"Delete {_open.Title} from the Building tab? Your answers for it are lost and Claude can't look up its prices any more.{note}"))
             return;
         try
         {
@@ -740,3 +951,6 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         if (d is null || d.CheckAccess()) a(); else d.BeginInvoke(a);
     }
 }
+
+/// <summary>What the Pending tab's receipt box shows.</summary>
+public enum PendingView { Receipt, Sheet, Split }

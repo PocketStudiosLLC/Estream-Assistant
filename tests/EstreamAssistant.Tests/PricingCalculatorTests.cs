@@ -1,3 +1,4 @@
+using EstreamAssistant.Core.Models;
 using EstreamAssistant.Core.Pricing;
 
 namespace EstreamAssistant.Tests;
@@ -62,4 +63,34 @@ public class PricingCalculatorTests
     [Fact]
     public void Bad_ending_is_rejected() =>
         Assert.Throws<ArgumentOutOfRangeException>(() => PricingCalculator.ApplyEnding(1m, [100]));
+
+    [Fact]
+    public void Flat_default_ignores_the_category()
+    {
+        var soft = new CategoryInfo(20, "SOFT DRINKS", 2, "BEVERAGE", 35);
+        var r = DefaultPricing.For(MarginSource.Flat, PricingMode.Markup, 30, soft);
+        Assert.Equal((PricingMode.Markup, 30m, "Markup 30%"), (r.Mode, r.Pct, r.Label));
+    }
+
+    [Fact]
+    public void Category_margin_uses_the_category_target_gp_as_a_margin()
+    {
+        var soft = new CategoryInfo(20, "SOFT DRINKS", 2, "BEVERAGE", 35);
+        var r = DefaultPricing.For(MarginSource.Category, PricingMode.Markup, 30, soft);
+        Assert.Equal(PricingMode.Margin, r.Mode);
+        Assert.Equal(35m, r.Pct);
+        Assert.Contains("SOFT DRINKS", r.Label);
+        // $1.00 at a 35% margin = $1.54 (GM 35%).
+        Assert.Equal(1.54m, r.Calculate(1m, null).Price);
+    }
+
+    [Fact]
+    public void Category_margin_falls_back_to_the_flat_default_without_a_usable_target()
+    {
+        foreach (var cat in new CategoryInfo?[] { null, new(30, "DAIRY", 3, "PERISHABLE", 0), new(31, "ODD", 3, "PERISHABLE", 100) })
+        {
+            var r = DefaultPricing.For(MarginSource.Category, PricingMode.Markup, 30, cat);
+            Assert.Equal((PricingMode.Markup, 30m), (r.Mode, r.Pct));
+        }
+    }
 }

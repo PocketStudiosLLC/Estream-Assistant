@@ -21,6 +21,13 @@ public static class ChangeValidator
     public const decimal MaxPctChange = 50m;
     public const decimal MaxOnHandChange = 500m;
     public const decimal MaxPrice = 9999.99m;
+    public const int MaxShelfCode = 20;
+
+    /// <summary>Shelf codes match ignoring case, spaces and leading zeros (0242470 = 242470).</summary>
+    public static bool SameShelfCode(string? a, string? b) =>
+        string.Equals(BareCode(a), BareCode(b), StringComparison.OrdinalIgnoreCase);
+
+    private static string BareCode(string? c) => (c ?? "").Replace(" ", "").TrimStart('0');
 
     private static readonly CultureInfo Money = CultureInfo.GetCultureInfo("en-CA");
 
@@ -103,6 +110,14 @@ public static class ChangeValidator
             var newMin = req.Min ?? item.Min;
             var newMax = req.Max ?? item.Max;
             if (newMin > newMax) return Skip($"Min ({N(newMin)}) would be more than Max ({N(newMax)}).", fields);
+        }
+
+        if (req.ShelfCode?.Trim() is { } sc)
+        {
+            if (sc.Length == 0 || sc.Length > MaxShelfCode || sc.IndexOfAny([',', '"', '\r', '\n']) >= 0)
+                return Skip($"Shelf code '{sc}' isn't valid.");
+            if (!SameShelfCode(item.ShelfCode, sc))
+                fields.Add(new(ChangeField.ShelfCode, item.ShelfCode.Trim().Length == 0 ? "none" : item.ShelfCode.Trim(), sc, 0, 0));
         }
 
         if (fields.Count == 0) return Skip("No change: eStream already has these values.");

@@ -87,10 +87,37 @@ public class ChangeCsvTests
         var v = ChangeValidator.Validate(item, new ChangeRequest { Upc = "60410079591", Price = 4.79m, Max = 30m }, MockItemRepository.SampleCodes(), false);
         var row = new ChangeRow { Upc = item.Upc, Description = item.Description, Request = new() { Upc = "x" }, Fields = v.Fields, ForceConfirmed = true };
         var csv = ChangesCsv.Write([row]);
-        Assert.Equal("UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force\r\n60410079591,4.79,,,,,,,30,Y\r\n", csv);
+        Assert.Equal("UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode\r\n60410079591,4.79,,,,,,,30,Y,\r\n", csv);
         Assert.Equal((byte)'U', ChangesCsv.Encode(csv)[0]); // no BOM
         Assert.Equal(ChangesCsv.Hash(csv), ChangesCsv.Hash(csv));
         Assert.NotEqual(ChangesCsv.Hash(csv), ChangesCsv.Hash(csv.Replace("4.79", "4.78")));
+    }
+
+    [Fact]
+    public void A_shelf_code_is_a_text_change_written_last_and_read_back()
+    {
+        var item = MockItemRepository.SampleItems().First(i => i.Upc == 60410079591) with { ShelfCode = "" };
+        var codes = MockItemRepository.SampleCodes();
+        var v = ChangeValidator.Validate(item, new ChangeRequest { Upc = "60410079591", ShelfCode = " 242470 " }, codes, false);
+        Assert.True(v.IsValid);
+        var f = Assert.Single(v.Fields);
+        Assert.Equal("Shelf code: none → 242470", $"{f.Label}: {f.Now} → {f.New}");
+
+        var row = new ChangeRow { Upc = item.Upc, Description = item.Description, Request = new() { Upc = "x" }, Fields = v.Fields };
+        Assert.EndsWith("\r\n60410079591,,,,,,,,,,242470\r\n", ChangesCsv.Write([row]));
+
+        // Same code (leading zeros and spaces don't count): nothing to change. Bad text: skipped.
+        Assert.False(ChangeValidator.Validate(item with { ShelfCode = "0242470" }, new ChangeRequest { Upc = "x", ShelfCode = "242470" }, codes, false).IsValid);
+        Assert.Contains("isn't valid", ChangeValidator.Validate(item, new ChangeRequest { Upc = "x", ShelfCode = "24,70" }, codes, false).SkipReason);
+
+        // Read back: an engine that ignored the column leaves the old code.
+        Assert.Null(PendingChanges.ReadBackMismatch(item with { ShelfCode = "242470" }, v.Fields));
+        Assert.Contains("Shelf code", PendingChanges.ReadBackMismatch(item, v.Fields));
+
+        // An old engine skips a shelf-code-only row as "No values to change": say what to do.
+        Assert.Contains("store-pc-shelf-code.txt",
+            PendingChanges.OldEngineShelfCode(row, new EngineResult("60410079591", "", "", "Skipped", "No values to change")));
+        Assert.Null(PendingChanges.OldEngineShelfCode(row, new EngineResult("60410079591", "", "", "Skipped", "Item is inactive")));
     }
 
     [Fact]
@@ -208,7 +235,7 @@ public class PendingChangesTests
         Assert.True(await p.AllowLargeChangeAsync(60410079591));
         Assert.Equal(RowStatus.Staged, p.Rows[0].Status);
         var r = await p.DryRunAsync();
-        Assert.Contains(",Y\r\n", r.Csv);
+        Assert.Contains(",Y,\r\n", r.Csv);
         Assert.True(p.Rows[0].ForceConfirmed);
 
         await p.StageAsync([new ChangeRequest { Upc = "60410079591", Price = 10.49m }]);

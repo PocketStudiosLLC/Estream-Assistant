@@ -64,8 +64,28 @@ public sealed partial class ReportService
     /// <summary>Shows a report made elsewhere (e.g. the shelf label list) on the Reports tab.</summary>
     public void ShowReport(Report r) => Show(r);
 
+    /// <summary>True inside <see cref="Quietly"/>: reports are made but the Reports tab is left alone.</summary>
+    private static readonly AsyncLocal<bool> Quiet = new();
+
+    /// <summary>
+    /// Makes reports without showing them on the Reports tab (e.g. the background Muse share export), for the code
+    /// awaited inside the using block.
+    /// </summary>
+    public IDisposable Quietly()
+    {
+        bool was = Quiet.Value;
+        Quiet.Value = true;
+        return new Restore(() => Quiet.Value = was);
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
+    }
+
     private void Show(Report r)
     {
+        if (Quiet.Value) return;
         _current = r;
         Changed?.Invoke(this, EventArgs.Empty);
     }

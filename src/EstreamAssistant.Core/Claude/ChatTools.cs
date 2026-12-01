@@ -208,7 +208,7 @@ public static class ChatTools
             {"type":"object","properties":{},"required":[],"additionalProperties":false}
             """, Strict: false),
         new(SavedReceipts,
-            "Receipts: search the lines of receipts the owner saved for later (Pending tab) or finished before, by item words, code or UPC. " +
+            "Receipts: search the lines of receipts on the owner's Building tab or finished before, by item words, code or UPC. " +
             "Returns each matching line with its receipt, date, quantity, case/unit price and line total as printed, and the item it matched. " +
             "Use it for questions about what was bought or paid, instead of asking for the receipt again. Empty text lists the saved receipts.",
             """
@@ -221,7 +221,8 @@ public static class ChatTools
             "The app matches each line's code to an eStream item as a UPC AND as the store's Shelf Code (e.g. Costco item numbers), then by name and works out the unit cost itself " +
             "(case price / (packs per case x units per pack)). Copy numbers exactly as printed; NEVER invent or guess a number: " +
             "if any part of a line can't be read for sure, send it with readable=false. Leave out tax, totals, discounts, deposit and eco-fee lines. " +
-            "Sending a line number again replaces that line (use this with upc set after the owner picks the item). Changes nothing in eStream.",
+            "Sending a line number again replaces that line. Changes nothing in eStream. When your reply ends, the app moves the receipt to the " +
+            "Building tab: the owner scans barcodes, picks items, updates costs and makes the stock sheet there, so don't ask them line by line in the chat.",
             """
             {"type":"object","properties":{
               "source":{"type":"string","description":"Short name for the receipt, e.g. 'Pepsi invoice Nov 18'."},
@@ -246,7 +247,7 @@ public static class ChatTools
             """, Strict: false), // too big for the strict grammar (v0.2.2 failed every request); ToolExecutor checks every value
         new(PriceReceiptLines,
             "Receipts: work out proposed selling prices for receipt table lines from their new unit cost, e.g. when the owner says " +
-            "'30% markup on the chips'. Shows the prices in the receipt table; it does not stage them. Then tell the owner the prices (Now -> New) " +
+            "'30% markup on the chips'. Only for a receipt read in this same reply (it moves to the Building tab after). It does not stage them. Then tell the owner the prices (Now -> New) " +
             "and stage them with stage_changes (price and case_cost) only once they agree.",
             """
             {"type":"object","properties":{

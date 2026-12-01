@@ -34,7 +34,7 @@ public static class AppStateNote
         if (receipt is not null)
             parts.Add(receipt.IsOpen ? $"Receipt table: open, {receipt.Lines.Count} lines." : "Receipt table: closed.");
         if (saved?.Pending is { Count: > 0 } later)
-            parts.Add($"Saved for later on the Pending tab ({later.Count}): " + Join(later.Select(r => $"{r.Title} ({r.NeedsOwner} to do)"), later.Count) + ".");
+            parts.Add($"On the Building tab ({later.Count}): " + Join(later.Select(r => $"{r.Title} ({r.NeedsOwner} to do)"), later.Count) + ".");
         return string.Join(" ", parts);
     }
 

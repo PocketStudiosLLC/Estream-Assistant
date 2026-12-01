@@ -205,12 +205,12 @@ public sealed partial class MainViewModel
         if (_receipt is null) return;
         if (_receipt.IsOpen)
         {
-            Add(FeedKind.Error, "A receipt is already open. Finish it or press Save for later, then add the CSV again.");
+            Add(FeedKind.Error, "A receipt is still being read in the chat. Wait for it to move to the Building tab, then add the CSV again.");
             return;
         }
         if (doc.Lines.Count > ReceiptSession.MaxLines)
         {
-            Add(FeedKind.Error, $"{doc.Title} has {doc.Lines.Count} lines. At most {ReceiptSession.MaxLines} fit in the receipt table.");
+            Add(FeedKind.Error, $"{doc.Title} has {doc.Lines.Count} lines. At most {ReceiptSession.MaxLines} fit on one receipt.");
             return;
         }
         IsBusy = true;
@@ -230,8 +230,6 @@ public sealed partial class MainViewModel
         {
             IsBusy = false;
         }
-        ShowReceipt = true;
-
         var lines = _receipt.Lines;
         var text = doc.Kind == CsvDocumentKind.PriceList
             ? $"Opened the {doc.Title} price list: {lines.Count} items. New costs only, nothing is received."
@@ -246,9 +244,44 @@ public sealed partial class MainViewModel
         if (lines.Any(l => l.Input.SharedQty is not null))
             text += " Some rows share one count (\"23 @ 4.29\" for several flavours): type how many of each came in.";
         Add(FeedKind.App, text);
-        _chat.AddContextNote($"[owner opened a CSV in the receipt table] {doc.Source}: {doc.Title}, {lines.Count} lines read by the app " +
-            $"(no pictures; the lines are in the receipt table). {(doc.Kind == CsvDocumentKind.PriceList ? "A price list: new unit costs only, no stock. " : "")}" +
+        _chat.AddContextNote($"[owner opened a CSV receipt] {doc.Source}: {doc.Title}, {lines.Count} lines read by the app " +
+            $"(no pictures). {(doc.Kind == CsvDocumentKind.PriceList ? "A price list: new unit costs only, no stock. " : "")}" +
             (doc.LeftOut.Count > 0 ? "Left out: " + string.Join("; ", doc.LeftOut.Take(40)) + (doc.LeftOut.Count > 40 ? "; …" : "") : ""));
+        MoveReceiptToBuilding();
+    }
+
+    /// <summary>The window shows the Building tab with this receipt open (its id).</summary>
+    public event EventHandler<string>? BuildingRequested;
+
+    /// <summary>
+    /// A receipt Claude (or the CSV reader) has read goes straight to the Building tab, where the owner scans the
+    /// barcodes, checks the rows, updates costs and makes the stock sheet. The chat stays for questions. Its pictures
+    /// leave the chat; search_receipts keeps its lines for Claude.
+    /// </summary>
+    private void MoveReceiptToBuilding()
+    {
+        if (!CanSaveReceiptForLater() || _receipt is null || _savedReceipts is null) return;
+        var files = _receipt.Files;
+        SavedReceipt saved;
+        try
+        {
+            saved = _savedReceipts.SaveForLater(_receipt.Source, _receipt.Lines, _receipt.LinesOnStockSheets, files, _receipt.PictureOf, DateTime.Now,
+                _receipt.Store, _receipt.Date);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _log.Error("Moving the receipt to the Building tab failed", ex);
+            Add(FeedKind.Error, $"Couldn't move the receipt to the Building tab: {ex.Message}");
+            return;
+        }
+        _receipt.Finish();
+        _chat.DropReceiptPictures(files);
+        var todo = saved.NeedsOwner;
+        Add(FeedKind.App, $"{saved.Title} is on the Building tab" + (todo > 0 ? $" ({todo} to do)." : "."));
+        _chat.AddContextNote($"[the app moved the receipt to the Building tab] {saved.Title} ({saved.Lines.Count} lines, {todo} need the owner). " +
+                             "The owner scans barcodes, updates costs and makes the stock sheet there, without Claude. Its pictures are out of the chat; " +
+                             "search_receipts has its lines.");
+        BuildingRequested?.Invoke(this, saved.Id);
     }
 
     private static readonly System.Globalization.CultureInfo Ca = System.Globalization.CultureInfo.GetCultureInfo("en-CA");
@@ -369,7 +402,7 @@ public sealed partial class MainViewModel
         if (_receipt is null || _counts is null || !_receipt.IsDoneWith(_counts.Sheets)) return;
         if (_chat.DropReceiptPictures(_receipt.Files))
             Add(FeedKind.App, "Every line of this receipt is on a posted stock sheet, so its pictures leave the chat " +
-                              "with your next message (saves tokens). The receipt table stays.");
+                              "with your next message (saves tokens).");
     }
 
     private bool CanFinishReceipt() => HasReceipt && !IsWorking;
@@ -430,10 +463,10 @@ public sealed partial class MainViewModel
         _receipt.Finish();
         _chat.DropReceiptPictures(files);
         var todo = saved.NeedsOwner;
-        Add(FeedKind.App, $"Saved for later: {saved.Title}. It's on the Pending tab" +
+        Add(FeedKind.App, $"Saved for later: {saved.Title}. It's on the Building tab" +
             (todo > 0 ? $", where the app takes you through what's left ({todo} to do)." : ".") +
             " Its pictures leave the chat with your next message (saves tokens).");
-        _chat.AddContextNote($"[receipt saved for later by the owner] {saved.Title} ({saved.Lines.Count} lines, {todo} need the owner) is on the Pending tab. " +
+        _chat.AddContextNote($"[receipt saved for later by the owner] {saved.Title} ({saved.Lines.Count} lines, {todo} need the owner) is on the Building tab. " +
                              "The receipt table is closed and its pictures are out of the chat; search_receipts has its lines.");
     }
 

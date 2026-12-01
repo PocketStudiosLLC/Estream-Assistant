@@ -32,6 +32,40 @@ public class PendingReceiptsTests : IDisposable
         new() { Line = n, Text = text, Code = code, Qty = qty, CasePrice = casePrice, Readable = readable, Picture = picture, Top = top, Bottom = bottom };
 
     [Fact]
+    public async Task Rows_are_coloured_red_for_not_found_green_for_unreadable_numbers_and_blue_for_the_rest()
+    {
+        var (s, _) = Make();
+        await s.SetLinesAsync("Superstore",
+        [
+            L(1, "LAYS ALL DRESSED 220G", "060410079591", 2, 55.20m),   // ready: no colour
+            L(4, "Qwzx Widget 220g", "999000111222", 1, 55.20m),       // not found: red
+            L(5, "HEINZ KETCH?? 1L", readable: false),                 // unreadable: green
+            L(6, "LAYS ALL DRESSED 220G", "060410079591"),             // no quantity read: green
+            L(7, "POPCORN 220G", "5551112223", 1, 30m) with { LineTotal = 360m }, // total doesn't add up: blue
+            L(8, "POPCORN 220G", "5551112223", 3),                     // quantity but no price read: green, no question
+        ]);
+        var q = ReceiptQuestions.For(s.Lines, s.LinesOnStockSheets);
+        ReceiptIssue? Of(int n) => ReceiptIssues.Of(s.Lines.Single(l => l.Number == n), q.FirstOrDefault(x => x.Covers(n)));
+
+        Assert.Null(Of(1));
+        Assert.Equal(ReceiptIssue.NotFound, Of(4));
+        Assert.Equal(ReceiptIssue.Unreadable, Of(5));
+        Assert.Equal(ReceiptIssue.Unreadable, Of(6));
+        Assert.Equal(ReceiptIssue.Other, Of(7));
+        Assert.Equal(ReceiptIssue.Unreadable, Of(8));
+    }
+
+    [Fact]
+    public void Picking_an_item_asks_is_it_one_of_these()
+    {
+        var q = ReceiptQuestions.For(new ReceiptLine { Input = L(1, "LAYS", qty: 1, casePrice: 4m), Status = ReceiptLineStatus.NeedsChoice });
+        Assert.NotNull(q);
+        Assert.Equal(QuestionKind.PickItem, q.Kind);
+        Assert.Equal("For row 1 on the receipt, is 'LAYS' one of these?", q.Text);
+        Assert.Equal("If it's new or not listed, scan its barcode.", q.Detail);
+    }
+
+    [Fact]
     public async Task Each_row_that_stops_the_stock_sheet_gets_one_plain_question()
     {
         var (s, _) = Make();
@@ -168,6 +202,26 @@ public class PendingReceiptsTests : IDisposable
         var three = s.Lines.Single(l => l.Number == 3);
         Assert.Equal((Single.Upc, "shelf code"), (three.Item!.Upc, three.MatchedBy));
         Assert.Empty(ReceiptQuestions.For(s.Lines, s.LinesOnStockSheets));
+    }
+
+    [Theory]
+    [InlineData("Costco", "161552")]
+    [InlineData("Superstore", null)]
+    public async Task A_costco_item_number_becomes_the_items_shelf_code(string store, string? expected)
+    {
+        // KS QUE PASA is found by its supplier code but has another shelf code; CLAMATO already has 14094.
+        var lays = MockItemRepository.SampleItems().First(i => i.Upc == 60410079591);
+        var repo = new MockItemRepository(MockItemRepository.SampleItems().Append(Single with { ShelfCode = "0014094" })) { Delay = TimeSpan.Zero };
+        repo.SupplierCodes["161552"] = lays.Upc;
+        var s = new ReceiptSession(new ItemLookupService(repo, new NameCache(Path.Combine(_dir.Path, "sc.json"))), () => []);
+        s.SetInfo(store, null);
+        await s.SetLinesAsync("receipt.jpg", [L(1, "KS QUE PASA", "161552", 1, 55.20m), L(2, "KS QUE PASA", "161552", 1, 55.20m), L(3, "CLAMATO", "14094", 1, 30m)]);
+
+        Assert.Equal(expected, s.ShelfCodeToRecord(s.Lines.Single(l => l.Number == 1)));
+        Assert.Null(s.ShelfCodeToRecord(s.Lines.Single(l => l.Number == 3)));
+        var requests = s.ShelfCodeRequests([1, 2, 3]);
+        if (expected is null) Assert.Empty(requests);
+        else Assert.Equal(("60410079591", expected), (Assert.Single(requests).Upc, requests[0].ShelfCode));
     }
 
     [Fact]
