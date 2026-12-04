@@ -107,7 +107,6 @@ public partial class App : Application
         {
             Remembered = remembered,
             Abbreviations = abbreviations,
-            CostcoVendorId = () => settings.CostcoVendorId,
         };
         // F5.1/F5.8: the engine's Receipts folder on the store PC; a private one on the dev PC.
         var receiptInbox = Directory.Exists(settings.EngineFolder)
@@ -151,7 +150,6 @@ public partial class App : Application
         mainVm.PendingReceipts.ShowItemCard = mainVm.ShowItemCardAsync;
         mainVm.PendingReceipts.Changes = pending;
         mainVm.PendingReceipts.RuleFor = mainVm.RuleForAsync;
-        mainVm.PendingReceipts.CostcoVendorId = () => settings.CostcoVendorId;
         _log.Info(receiptFolder.Start() ? $"Watching {receiptFolder.Inbox} for receipts." : $"No receipts folder at {receiptFolder.Inbox}; not watching.");
         counts.WorkStarted += (_, what) => mainVm.ShowWorking(what, !counts.IsMock);
         counts.WorkFinished += (_, _) => mainVm.HideWorking();

@@ -342,7 +342,6 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                     CaseCost = l.NewCaseCost,
                     Price = includePrice ? l.ProposedPrice : null,
                     ShelfCode = ShelfCodeToRecord(l),
-                    VendorId = ShelfCodeToRecord(l) is null ? null : StoreVendorId,
                     Reason = $"{(l.Input.PriceOnly ? "Price list" : "Receipt")}{(Title.Length > 0 ? " " + Title : "")}, line {n}"
                         + (includePrice && l.Rule is not null ? $", {l.Rule.Text}" : ""),
                 });
@@ -353,12 +352,6 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
 
     /// <summary>Stores whose receipts print the store's Shelf Code (their own item number) instead of a UPC (test 3: Costco).</summary>
     public static bool PrintsShelfCodes(string store) => store.Contains("costco", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>eStream's Vendor ID for Costco (Settings: 23). Added to an item with the shelf code from its receipt.</summary>
-    public Func<int> CostcoVendorId { get; set; } = () => 23;
-
-    /// <summary>The vendor that goes with a shelf code from this receipt (Costco's), or null.</summary>
-    private int? StoreVendorId => PrintsShelfCodes(Store) && CostcoVendorId() is > 0 and var id ? id : null;
 
     /// <summary>
     /// The receipt's code for this line when it should become the item's Shelf Code in eStream: a Costco row matched to
@@ -384,7 +377,7 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                 if (!_lines.TryGetValue(n, out var l) || ShelfCodeToRecord(l) is not { } code) continue;
                 var upc = l.Item!.Upc.ToString(CultureInfo.InvariantCulture);
                 if (list.Any(r => r.Upc == upc)) continue;
-                list.Add(new ChangeRequest { Upc = upc, ShelfCode = code, VendorId = StoreVendorId, Reason = $"Receipt{(Title.Length > 0 ? " " + Title : "")}, line {n}: shelf code" });
+                list.Add(new ChangeRequest { Upc = upc, ShelfCode = code, Reason = $"Receipt{(Title.Length > 0 ? " " + Title : "")}, line {n}: shelf code" });
             }
         }
         return list;

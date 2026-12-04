@@ -127,7 +127,7 @@ public static class ChatTools
               "rows":{"type":"array","description":"One entry per item.","items":{"type":"object","properties":{
                 "upc":{"type":"string","description":"The item's UPC as returned by lookup_item or find_items."},
                 "shelf_code":{"type":"string","description":"The new shelf code, e.g. '242470'. Up to 20 characters, no commas or quotes."},
-                "vendor_id":{"type":["integer","null"],"description":"A vendor to ADD with it (23 = Costco, for a Costco item number); null = none."},
+                "vendor_id":{"type":["integer","null"],"description":"A vendor to ADD with it, only when the owner asks (23 = Costco); null = leave the vendor as it is."},
                 "reason":{"type":"string","description":"Short reason in the owner's words."}
               },"required":["upc","shelf_code","vendor_id","reason"],"additionalProperties":false}}
             },"required":["rows"],"additionalProperties":false}

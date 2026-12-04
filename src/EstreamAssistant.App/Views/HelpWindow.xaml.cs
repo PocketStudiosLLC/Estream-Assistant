@@ -33,7 +33,7 @@ public partial class HelpWindow : Window
             "and highlights that row on the receipt: yellow = barcode not found, green = a price or number Claude couldn't read, " +
             "blue = anything else. Scan a barcode to see the item's cost, UPC and stock in the item box; Change… there " +
             "adds a change. Tick rows and press Add ticked to changes to update their costs. New prices and costs wait in " +
-            "Pending changes under the item box: press SAVE to put them in eStream. On a Costco receipt, an item found without its Costco number gets it as its Shelf Code, and Costco (vendor 23) is added: those changes go to Pending changes with the stock sheet. Receipt, Stock Sheet and Split pick " +
+            "Pending changes under the item box: press SAVE to put them in eStream. On a Costco receipt, an item found without its Costco number gets it as its Shelf Code (its vendor is left as it is): those changes go to Pending changes with the stock sheet. Receipt, Stock Sheet and Split pick " +
             "what the box shows; Split shows the receipt on top and the stock sheet below. Then press Make stock sheet, " +
             "or Export CSV to save the stock sheet as a file. " +
             "Press Done to put the receipt away, or Delete to throw it out. This tab doesn't use Claude.",

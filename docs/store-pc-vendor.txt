@@ -4,8 +4,8 @@ Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation 
 It builds on the shelf code update (store-pc-shelf-code.txt, done 2026-11-30, shelf-code-report.txt).
 
 WHY
-When a Costco receipt records an item's shelf code (Costco's item number), the owner wants the item linked to
-Vendor ID 23 "CostCo" too. On the item editor's Vendor tab, typing a number in "Current Vendor ID" + TAB adds a
+The owner can ask (in the chat) to add a vendor to an item, e.g. Vendor ID 23 "CostCo". A Costco receipt only
+fixes the shelf code: it does NOT add vendor 23 by itself (changed after v0.2.12). On the item editor's Vendor tab, typing a number in "Current Vendor ID" + TAB adds a
 VendorItems row for that vendor. The item's other vendor rows stay (only "Remove Vendor" removes one).
 
 WHAT THE APP SENDS (app v0.2.12 and later)
