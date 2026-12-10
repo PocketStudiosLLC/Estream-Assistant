@@ -1,0 +1,142 @@
+eStream Assistant - store PC hand-off 6: NEW ITEMS + the 12-digit stock sheet fix (app v2.2.0)
+===============================================================================================
+Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
+Do the parts IN ORDER. Every step that changes eStream needs the owner's yes first. Practise ONLY on the TEST
+records (eStream-map.md, "TEST records") and the new TEST items C and D below.
+
+WHAT YOU (THE OWNER) DO
+1. Copy this file, docs\store-pc-fix-12-digit.txt and the v2.2.0 installer into the hand-off folder.
+2. Install v2.2.0 (Part 0). Start Claude Code in C:\eStreamAutomation and say:
+   "Read store-pc-new-items.txt and do it part by part. Ask me before anything that changes eStream."
+3. Say yes only when Claude names a TEST item (A, B, C or D) or the test stock sheet it just made.
+4. At the end Claude writes handoff6-report.txt. Bring that file back to the dev PC.
+
+TEST BARCODES (new in this hand-off; not in eStream yet - check with Get-EsItem.ps1 first)
+  TEST item C  2999990000030  (13 digits, like A and B)
+  TEST item D  499999000014   (12 digits: tests the 12-digit fix and a 12-digit new item)
+  TEST item E  2999990000047  (13 digits, made from the chat in Part 5)
+Both C/D/E: category 20510 Chips (like A and B), price 99.99, For 1, case cost 12.00, 1 pack x 12 units,
+no deposit/fee, Min 2, Max 12, description "ZZ TEST ITEM <C/D/E> - DO NOT SELL". They stay in eStream as TEST
+records afterwards (like A and B). Never sell them; never deactivate them by script.
+
+PART 0 - INSTALL AND CHECK THE APP (no eStream changes)
+- Install v2.2.0. Start it; the title bar says eStream Assistant 2.2.0.
+- App log (Settings > Open log) after start: "New items: off (New-EsItem.ps1 not in the engine folder ...)".
+  That is right until Part 2 is done.
+- Scan TEST item A: the item box shows it. Type 2999990000030 in the scan box: the item box says
+  "Not in eStream: 2999990000030" with a New item... button. Press it, check the form opens filled in
+  (category, price from cost), then Cancel. Nothing is staged.
+
+PART 1 - THE 12-DIGIT STOCK SHEET FIX
+Follow docs\store-pc-fix-12-digit.txt exactly (it was never done; sheets 10770-10774 all lost their 12-digit
+barcodes: 770333021323, 620221200012, 632432000121, 751667285353 ...).
+Test it with TEST item A + ONE real 12-digit item (e.g. 620221200012 JONES CANE SUGAR SODA), counts 1 each.
+DELETE the test sheet afterwards; never post it. Write down which form worked (leading 0 / 11 digits / Add Single)
+and the RESULT lines. If NONE worked, stop Part 1 there and say so in the report - Parts 2-5 still go ahead.
+
+PART 2 - WRITE New-EsItem.ps1
+The app (v2.2.0) makes new items through a new script. Nothing calls it until it exists in this folder.
+
+2a. MAP THE NEW ITEM EDITOR FIRST (map tools only, then Exit - nothing saved)
+   Item List > Active Items > New Item (Clone check box must be OFF). What eStream-map.md already says:
+   - The New Item editor has only 4 tabs (Item, Vendor, Pricing, Stock) and a yellow "NEW ITEM" banner.
+   - The UPC/PLU box is pre-filled with the next PLU (e.g. 1017): it must be replaced with the barcode.
+   - VALUES TYPED ON TABS OTHER THAN THE LAST ONE VISITED WERE LOST ON SAVE (items A and B, by hand).
+   - After Save Item eStream throws a .NET "Unhandled exception ... Cannot find column Barcode" and opens
+     another blank NEW ITEM. Answer Continue (NEVER Quit), then Exit the blank item. The item was saved.
+   Find and write down: the UPC/PLU box, Report (Long) 50, POS Receipt 20, Size 20, the Category combo (how to
+   pick a category by its number), and what Exit on an unsaved NEW item asks (if anything).
+   TAXES: the owner's rule is that picking the Category sets the taxes. Check eStream does it: after picking the
+   category, the tax boxes (gst/pst/lst on Pricing) must match the category's department:
+   SELECT DeptNumber FROM Category WHERE CategoryID=20510, then
+   SELECT ysnTax1,ysnTax2,ysnTax3 FROM Departments WHERE DeptNumber=<that>.
+   If eStream does NOT set them by itself, New-EsItem.ps1 must tick/untick the tax boxes to match the department
+   (find how in this step; they showed disabled on an existing item's Pricing tab, so they may only be settable
+   on the Item tab or by the category).
+
+2b. Set-EsItem.ps1: add -PacksPerCase and -UnitsPerPack (back up as Set-EsItem.ps1.bak-newitems)
+   Pricing tab boxes "Packs/Case" and "Units/Pack" (eStream-map.md, Pricing). Whole numbers 1-10000.
+   Type them BEFORE Case Cost (eStream works out Cost Per Pack/Unit from them). Read back from
+   Inventory.PacksPerCase / Inventory.UnitsPerPack. Changes text "Packs 1->1; Units 1->12" like the others.
+   Nothing else in Set-EsItem changes. Invoke-EsCsv.ps1 does NOT get these columns.
+
+2c. New-EsItem.ps1 -Path <csv> [-DryRun]
+   Input CSV (UTF-8, CRLF, header row; blank = eStream's default; texts never hold commas or quotes):
+     UPC,Description,PosName,Size,CategoryID,Price,For,CaseCost,PacksPerCase,UnitsPerPack,Deposit,Levy,ShelfCode,VendorID,Min,Max
+   Example the app writes:
+     777777000013,JONES SODA ROOT BEER 355ML,JONES ROOT BEER,355 ML,20,2.99,1,24.00,1,12,10,0,,,,
+   UPC is digits with leading zeros dropped (as eStream stores it). PosName blank = eStream's default.
+
+   Before touching eStream (any problem = that row Skipped with the reason; bad file = exit 2):
+   - The UPC is NOT in Inventory, also not without its last digit and not with a check digit added
+     (same three forms as Get-EsItem.ps1). Found = Skipped "UPC already in Inventory: <description>".
+   - CategoryID exists in Category; Deposit/Levy codes exist (0 = none); Price > 0; For >= 1 and the price splits
+     into whole cents over For; Packs/Units whole 1-10000; text lengths 50/20/20; no ' " , in texts.
+   - Refuse (exit 2) more than 20 rows, or eStream not open.
+
+   For each row, SAVE (no -DryRun):
+   1. New Item (Clone OFF). Check the yellow NEW ITEM banner.
+   2. Item tab ONLY: replace the UPC/PLU box with the UPC, type Report (Long), POS Receipt (if given), Size (if given),
+      pick the Category. Read every box back before saving.
+   3. Save Item. Handle the .NET exception (Continue, never Quit), Exit the blank NEW ITEM that opens.
+   4. Read Inventory for the UPC (read-only). No row = Failed "Item not made". Check Description and CategoryID.
+   5. Run Set-EsItem.ps1 on the new UPC for everything else in one editor visit: Price, For, CaseCost,
+      PacksPerCase, UnitsPerPack, Deposit, Levy, Min, Max, ShelfCode, VendorId (only the ones given). The price goes
+      from 0 to the new price, so pass the large-change override for this call only.
+   6. Read back EVERY value from Inventory (and Products.SellingPrice, the POS copy). Taxes MUST match the
+      category's department: Inventory.Tax1/Tax2/Tax3 = Departments.ysnTax1-3. Different = Unverified
+      "Taxes don't match the category's department: <what>".
+   Status per row: Saved (everything matches) / Unverified (made, but something didn't match - say what) /
+   Failed (not made) / Skipped. IMPORTANT: if step 3 worked but step 5 failed, the item EXISTS WITH PRICE 0:
+   status Unverified, message starting "Item made but NOT priced:" so the owner fixes it before selling it.
+   Changes text e.g. "New: JONES SODA ROOT BEER 355ML cat 20 $2.99 cost 24.00 1x12 dep 10; taxes GST yes PST no".
+
+   With -DryRun: steps 1-2, then visit Vendor, Pricing and Stock and type the other values too (it's thrown away),
+   read them back, then Exit WITHOUT saving (answer No/Don't save to any question). Check no Inventory row
+   appeared. Status DryRun. The app runs a dry run first every time, then the save.
+
+   Output (same as the other Phase C scripts):
+   - Results CSV in Done\ named newitems_<time>[_DRYRUN]_results.csv with columns UPC,Description,Changes,Status,Message.
+   - Last line: RESULT: {"ok":true,"dryRun":false,"id":null,"kind":"NewItem","message":"2 items made","resultsCsv":"C:\\...csv"}
+   - Exit 0 = every row Saved/DryRun/Skipped, 1 = any Failed/Unverified, 2 = refused before touching eStream.
+   - One log line per item like the other scripts: "HH:mm:ss <UPC> <description>: Saved ..."
+
+PART 3 - TEST New-EsItem.ps1 BY ITSELF (owner's yes for 3b)
+3a. Dry run, TEST item C (CSV with one row, values from TEST BARCODES above):
+    .\New-EsItem.ps1 -Path <csv> -DryRun   PASS = DryRun, no Inventory row for 2999990000030.
+    Also dry run a row with UPC 2999990000011 (TEST A): PASS = Skipped "UPC already in Inventory".
+3b. Real save, TEST item C. PASS = Saved, and in the DB: Description, CategoryID 20510, SellingPrice 99.99 (Inventory
+    AND Products), PriceMult 1, CaseCost 12.00, PacksPerCase 1, UnitsPerPack 12, Units (on hand) 0, MinSOH 2,
+    MaxSOH 12, DepositLink 0, Levy1ID 0. Write down the taxes and every other Inventory column that differs from
+    TEST item A (SELECT * for both) - those are eStream's new-item defaults.
+    Then open TEST item C in the item editor by hand and look: all values there? Exit without saving.
+
+PART 4 - THROUGH THE APP (Building tab), TEST item D, 12 digits (owner's yes at SAVE)
+4a. Restart the app. The app log says "New items: PowerShell new items." (not "off").
+4b. Building tab: type 499999000014 in the scan box. Item box: "Not in eStream". New item... > fill in TEST item D's
+    values (category Chips 20510, price 99.99, case cost 12.00, 1 x 12, Min 2, Max 12) > Add to changes.
+    Pending changes shows "NEW ITEM · ...". Press SAVE: the window lists "NEW ITEM 499999000014 - ...".
+    PASS = row shows Saved, "New item made in eStream", and Get-EsItem.ps1 499999000014 shows it.
+4c. 12-digit stock sheet, end to end: Stock counts tab > scan 499999000014, count 1 > Make stock sheet.
+    PASS = "Sheet NNNNN ready: 1 items imported" (no "missing from sheet"). DELETE the sheet in eStream; never post.
+4d. Receipt row (nothing saved): open any receipt on the Building tab that has a "Scan the barcode" question.
+    Scan or type 2999990000047. PASS = the question shows a "New item..." button next to "Leave it out", and
+    pressing it opens the form filled in from that receipt row. Press Cancel.
+
+PART 5 - FROM THE CHAT, TEST item E (owner's yes in the app's own Yes/No window)
+Ask the app's chat: "Add 2999990000047 as a new item: ZZ TEST ITEM E - DO NOT SELL, chips category 20510, $99.99,
+case cost 12, 1 x 12, no deposit". Claude shows the values first, then the app asks "May I use the mouse and
+keyboard to make this NEW item...". Press No once: PASS = "not made", nothing in eStream. Ask again, press Yes:
+PASS = Claude says it's made; Get-EsItem.ps1 2999990000047 shows it.
+
+PART 6 - LEFT OVER FROM HAND-OFF 5 (vendor), only if time allows
+RESULT 2b in handoff5.txt was never run: real save adding vendor 164 to TEST item A (owner's yes), then check the
+VendorItems row is back and Inventory.VendorCode is still ZZTESTA.
+
+REPORT BACK: handoff6-report.txt in the hand-off folder
+- Part 1: which 12-digit form worked (or none), RESULT lines, test sheet numbers and that they were deleted,
+  the new step 4 lines of New-EsStockSheet.ps1.
+- Part 2: the New Item editor map (boxes, category picking, Exit prompt, the .NET exception), whether eStream set the
+  taxes from the category by itself or the script had to, the final New-EsItem.ps1 behaviour, backups made.
+- Parts 3-5: PASS/FAIL per step with RESULT lines and messages; eStream's new-item defaults (the SELECT * diff).
+- Anything the app showed that looked wrong (screenshots welcome), and Part 6 if done.

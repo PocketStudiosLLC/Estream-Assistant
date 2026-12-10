@@ -25,6 +25,8 @@ public static class ChatTools
     public const string StageChanges = "stage_changes";
     public const string StageShelfCodes = "stage_shelf_codes";
     public const string ChangeItemNow = "change_item_now";
+    public const string NewItemDraft = "new_item_draft";
+    public const string MakeNewItem = "make_new_item";
     public const string RunDryRun = "run_dry_run";
     public const string StockCountPreview = "stock_count_preview";
     public const string CreateStockSheet = "create_stock_sheet";
@@ -155,6 +157,56 @@ public static class ChatTools
               "vendor_id":{"type":["integer","null"],"description":"A vendor to ADD to the item, e.g. 23 = Costco; existing vendors stay."},
               "reason":{"type":"string","description":"Short reason in the owner's words."}
             },"required":["upc","price","for","case_cost","deposit","levy","on_hand","min","max","shelf_code","vendor_id","reason"],"additionalProperties":false}
+            """, Strict: false),
+        // Not strict (grammar size); read-only.
+        new(NewItemDraft,
+            "NEW items (a barcode that isn't in eStream yet): fill in a new item from what is known, read-only. The app picks the " +
+            "category, deposit and fee from items with a similar name, and the price from the store's pricing rule and the cost. " +
+            "Returns every value, where each guess came from, and whether it would pass the safety rules. Show the owner the values " +
+            "and change any they correct before make_new_item. Give what you know; null for the rest.",
+            """
+            {"type":"object","properties":{
+              "upc":{"type":"string","description":"The barcode digits exactly as scanned or given."},
+              "name":{"type":"string","description":"The item's name, e.g. 'JONES CREAM SODA 355ML'. Short and clear, like eStream's names."},
+              "size":{"type":["string","null"],"description":"Size, e.g. '355 ML'; null if not known."},
+              "case_cost":{"type":["number","null"],"description":"What one case/pack costs the store; null if not known."},
+              "packs_per_case":{"type":["integer","null"]},
+              "units_per_pack":{"type":["integer","null"],"description":"Selling units in one pack, e.g. 12 for a 12-pack sold one can at a time."},
+              "price":{"type":["number","null"],"description":"Selling price the owner asked for; null to work it out from the cost."},
+              "for":{"type":["integer","null"]},
+              "category_id":{"type":["integer","null"],"description":"Only if the owner named the category; null to let the app pick."},
+              "deposit":{"type":["integer","null"],"description":"Deposit code from get_codes; null to let the app pick."},
+              "levy":{"type":["integer","null"],"description":"Fee/levy code; null to let the app pick."},
+              "shelf_code":{"type":["string","null"]},
+              "vendor_id":{"type":["integer","null"]}
+            },"required":["upc","name","size","case_cost","packs_per_case","units_per_pack","price","for","category_id","deposit","levy","shelf_code","vendor_id"],"additionalProperties":false}
+            """, Strict: false),
+        // Not strict (grammar size). Like change_item_now: only the owner's Yes in the app's own window makes the item.
+        new(MakeNewItem,
+            "Make ONE new item in eStream (its barcode isn't in eStream yet). Use new_item_draft first and give the values the owner " +
+            "agreed to. The app asks the owner \"May I use the mouse and keyboard?\" with every value; only their Yes makes the item " +
+            "(a check, then the save, a few minutes). Don't ask in the chat first. Stock isn't set: it goes in on a stock sheet afterwards. " +
+            "For several new items (e.g. from a receipt) the owner uses New item on the Building tab instead.",
+            """
+            {"type":"object","properties":{
+              "upc":{"type":"string","description":"The barcode digits exactly as scanned."},
+              "description":{"type":"string","description":"eStream's long name, up to 50 characters, capitals, no quotes or commas."},
+              "pos_name":{"type":"string","description":"The till receipt name, up to 20 characters; '' to cut it from the description."},
+              "size":{"type":"string","description":"e.g. '355 ML'; '' for none."},
+              "category_id":{"type":"integer"},
+              "price":{"type":"number","description":"Selling price for the 'for' quantity."},
+              "for":{"type":"integer","description":"1 unless it sells as 'N for $X'."},
+              "case_cost":{"type":"number","description":"Cost of one case; 0 if not known."},
+              "packs_per_case":{"type":"integer"},
+              "units_per_pack":{"type":"integer"},
+              "deposit":{"type":"integer","description":"Deposit code; 0 = none."},
+              "levy":{"type":"integer","description":"Fee/levy code; 0 = none."},
+              "shelf_code":{"type":["string","null"]},
+              "vendor_id":{"type":["integer","null"]},
+              "min":{"type":["number","null"]},
+              "max":{"type":["number","null"]},
+              "reason":{"type":"string","description":"Short reason in the owner's words."}
+            },"required":["upc","description","pos_name","size","category_id","price","for","case_cost","packs_per_case","units_per_pack","deposit","levy","shelf_code","vendor_id","min","max","reason"],"additionalProperties":false}
             """, Strict: false),
         new(RunDryRun,
             "Run a dry run of the whole Pending changes list: the engine types each change into eStream and then exits WITHOUT saving, " +

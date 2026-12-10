@@ -90,7 +90,7 @@ public static class ReceiptQuestions
     public static ReceiptQuestion? For(ReceiptLine l)
     {
         // A price list row never goes on a stock sheet, so there's nothing to ask.
-        if (l.Input.Skipped || l.Input.PriceOnly || l.Status == ReceiptLineStatus.Inactive) return null;
+        if (l.Input.Skipped || l.Input.PriceOnly || l.Status == ReceiptLineStatus.Inactive || l.WaitingForNewItem) return null;
         var row = $"row {l.Number} on the receipt";
         var printed = Quote(l.Input.Text);
         switch (l.Status)
@@ -101,7 +101,7 @@ public static class ReceiptQuestions
                     "Claude couldn't read this row for sure, so it didn't guess.");
             case ReceiptLineStatus.NoMatch:
                 return new(l.Number, QuestionKind.ScanBarcode, $"Scan the barcode for {row}: {printed}",
-                    "No eStream item matches this row. If it isn't in eStream yet, add it there first, or leave the row out.");
+                    "No eStream item matches this row. If it isn't in eStream yet, scan it, then press New item.");
             case ReceiptLineStatus.NeedsChoice:
                 return new(l.Number, QuestionKind.PickItem, $"For {row}, is {printed} one of these?",
                     "If it's new or not listed, scan its barcode.");

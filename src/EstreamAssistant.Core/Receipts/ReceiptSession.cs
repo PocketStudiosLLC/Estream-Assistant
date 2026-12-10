@@ -120,6 +120,8 @@ public sealed record ReceiptLine
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
     public int Number => Input.Line;
+    /// <summary>The row's barcode is a NEW item waiting in Pending changes: it's ready once SAVE has made it.</summary>
+    public bool WaitingForNewItem { get; init; }
     public bool CanStageCost => Item is { Inactive: false } && NewCaseCost is not null && Status is ReceiptLineStatus.Ready or ReceiptLineStatus.Check;
     public bool CanStagePrice => CanStageCost && ProposedPrice is not null;
 }
@@ -175,6 +177,9 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     public string Source { get; private set; } = "";
     /// <summary>The store or supplier printed on the receipt ("Superstore", "Costco"), as Claude read it.</summary>
     public string Store { get; private set; } = "";
+
+    /// <summary>Set by the app: the description of a new item waiting in Pending changes for this barcode, or null.</summary>
+    public Func<string, string?>? PendingNewItem { get; set; }
     /// <summary>The date printed on the receipt, when Claude could read it.</summary>
     public DateOnly? Date { get; private set; }
     /// <summary>The receipt's name: "Superstore · Nov 25, 2026", or Claude's short name for it.</summary>
@@ -523,6 +528,17 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
             Remembered?.Remember(Store, input, pickedItem.Upc, pickedItem.Description, DateTime.Now);
         }
         // The item the owner picked for this store's code on an earlier receipt (still active in eStream).
+        // The owner made this barcode a new item: it waits in Pending changes until SAVE makes it in eStream.
+        if (item is null && input.Upc is { } newUpc && UpcNormalizer.LooksLikeUpc(newUpc) && PendingNewItem?.Invoke(newUpc) is { } newName)
+            return new ReceiptLine
+            {
+                Input = input,
+                Status = ReceiptLineStatus.NoMatch,
+                Qty = QtyOf(input).Qty,
+                QtyAssumed = QtyOf(input).Assumed,
+                WaitingForNewItem = true,
+                Warnings = [$"New item {newName} waits in Pending changes. Press SAVE; then this row is ready."],
+            };
         if (item is null && Remembered?.Find(Store, input) is { } earlier
             && (await lookup.LookupUpcAsync(earlier.Upc.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false)).Item is { Inactive: false } known)
         {
@@ -587,8 +603,8 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                 Candidates = candidates,
                 Warnings = [codeProblem ?? (candidates.Count > 0
                     ? "Pick the item." + FarOffText(farOff, input)
-                    : farOff > 0 ? $"No item with that name costs near {Money((input.CasePrice ?? input.UnitPrice)!.Value)}. Scan its barcode, or add it in eStream."
-                    : "No match. Scan its barcode, or add it in eStream.")],
+                    : farOff > 0 ? $"No item with that name costs near {Money((input.CasePrice ?? input.UnitPrice)!.Value)}. Scan its barcode; if it's new, make it with New item."
+                    : "No match. Scan its barcode; if it's new, make it with New item.")],
             };
 
         var warnings = new List<string>();

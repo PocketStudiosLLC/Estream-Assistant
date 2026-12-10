@@ -84,15 +84,21 @@ public partial class App : Application
         IPriceBatchExecutor priceBatches = real
             ? new PowerShellPriceBatchExecutor(settings.EngineFolder, paths.RunsFolder, _log)
             : new MockPriceBatchExecutor(repo, mockDone) { Delay = TimeSpan.FromSeconds(3) };
+        // New items (New-EsItem.ps1, docs/store-pc-new-items.txt).
+        INewItemExecutor newItems = real
+            ? new PowerShellNewItemExecutor(settings.EngineFolder, paths.RunsFolder, _log)
+            : new MockNewItemExecutor(repo, mockDone) { Delay = TimeSpan.FromSeconds(3) };
         var pending = new PendingChanges(lookup, executor, _log, paths.RunsFolder)
         {
             Labels = labels,
             PriceBatches = priceBatches,
+            NewItems = newItems,
             ProtectedBatches = () => settings.ProtectedBatches,
         };
         _log.Info(priceBatches.IsAvailable
             ? $"Price batches: {priceBatches.Name}, for {pending.PriceBatchMinItems}+ price/cost-only rows (automatic)."
             : "Price batches: off (Import-/Apply-EsPriceBatch.ps1 not in the engine folder); every change uses the item editor.");
+        _log.Info(newItems.IsAvailable ? $"New items: {newItems.Name}." : "New items: off (New-EsItem.ps1 not in the engine folder; see docs/store-pc-new-items.txt).");
         var history = new HistoryService(
             executor.ResultsFolder is { } rf ? [rf] : [],
             paths.RunsFolder,
@@ -124,8 +130,11 @@ public partial class App : Application
         var eStreamLabels = new Core.Labels.EStreamLabels(labels, labelExecutor, () => settings.LabelDesign, _log);
         var savedReceipts = new SavedReceipts(paths.SavedReceiptsFolder, _log);
         // change_item_now: one item, its own list, so the owner's Pending changes are never touched. Item editor only.
-        var direct = new PendingChanges(lookup, executor, _log, paths.RunsFolder) { Labels = labels };
-        var tools = new ToolExecutor(lookup, settings, pending, counts, receipt, reports, labels, eStreamLabels) { Saved = savedReceipts, Direct = direct };
+        var direct = new PendingChanges(lookup, executor, _log, paths.RunsFolder) { Labels = labels, NewItems = newItems };
+        Core.Pricing.DefaultRule NewItemRule(Core.Models.CategoryInfo? c) => Core.Pricing.DefaultPricing.For(settings.MarginSource, settings.DefaultPricingMode,
+            settings.DefaultMarkupPct, settings.MarginSource == Core.Pricing.MarginSource.Category ? c : null);
+        var drafter = new NewItemDrafter(lookup, NewItemRule, () => settings.PriceEndings);
+        var tools = new ToolExecutor(lookup, settings, pending, counts, receipt, reports, labels, eStreamLabels) { Saved = savedReceipts, Direct = direct, Drafter = drafter };
         IChatService chat = e.Args.Contains("--demo-chat")
             ? new DemoChatService(tools)
             : new ClaudeChatService(secrets.GetApiKey, settings, tools, usage, _log);
@@ -149,6 +158,8 @@ public partial class App : Application
         mainVm.PendingReceipts.ShowItem = mainVm.HandleScanAsync;
         mainVm.PendingReceipts.ShowItemCard = mainVm.ShowItemCardAsync;
         mainVm.PendingReceipts.Changes = pending;
+        mainVm.Drafter = drafter;
+        mainVm.PendingReceipts.MakeNewItem = hints => mainVm.OpenNewItemAsync(hints);
         mainVm.PendingReceipts.RuleFor = mainVm.RuleForAsync;
         _log.Info(receiptFolder.Start() ? $"Watching {receiptFolder.Inbox} for receipts." : $"No receipts folder at {receiptFolder.Inbox}; not watching.");
         counts.WorkStarted += (_, what) => mainVm.ShowWorking(what, !counts.IsMock);
@@ -377,6 +388,17 @@ public partial class App : Application
                     // --bugs "message": adds a demo problem to the Bugs list, then opens the window.
                     vm.Issues?.Add("Demo", value);
                     window.Dispatcher.InvokeAsync(() => window.ShowBugs());
+                    break;
+                case "--new-item":
+                    // --new-item "777777000013:JONES SODA ROOT BEER 355ML:24": opens the New item form (not awaited: it's modal).
+                    var ni = value.Split(':');
+                    _ = window.Dispatcher.InvokeAsync(() => vm.OpenNewItemAsync(new NewItemHints
+                    {
+                        Upc = ni[0],
+                        Name = ni.Length > 1 ? ni[1] : "",
+                        CasePrice = ni.Length > 2 && decimal.TryParse(ni[2], System.Globalization.CultureInfo.InvariantCulture, out var cp) ? cp : null,
+                        UnitsPerPack = 12,
+                    }));
                     break;
                 case "--tab" when int.TryParse(value, out var tab):
                     window.Tabs.SelectedIndex = tab;

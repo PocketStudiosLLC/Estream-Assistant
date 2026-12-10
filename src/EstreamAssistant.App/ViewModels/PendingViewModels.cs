@@ -14,7 +14,9 @@ public sealed class PendingRowViewModel(ChangeRow row)
     public long Upc => Row.Upc;
     public string Description => Row.Description;
     public string UpcText => Row.Upc.ToString(CultureInfo.InvariantCulture);
-    public string ChangesText => Row.Fields.Count == 0 ? "(nothing to change)" : string.Join("\n", Row.Fields.Select(f => f.ToString()));
+    public string ChangesText => Row.Fields.Count == 0 ? "(nothing to change)"
+        : Row.IsNew ? "New item: " + string.Join("\n", Row.Fields.Select(f => $"{f.Label} {f.New}"))
+        : string.Join("\n", Row.Fields.Select(f => f.ToString()));
     public RowStatus Status => Row.Status;
     public string Message => Row.Message;
     public bool CanAllowLargeChange => Row.NeedsForce && !Row.ForceConfirmed;
@@ -25,7 +27,8 @@ public sealed class PendingRowViewModel(ChangeRow row)
     public string WarningsText => string.Join("\n", Row.Warnings.Select(w => "⚠ " + w));
 
     // The simple view on the Building tab: what changes, one per line, and only what needs the owner.
-    public string SimpleChanges => Row.Fields.Count == 0 ? "Nothing to change"
+    public string SimpleChanges => Row.Fields.Count == 0 ? (Row.IsNew ? "New item" : "Nothing to change")
+        : Row.IsNew ? "NEW ITEM · " + string.Join(" · ", Row.Fields.Where(f => f.Field != ChangeField.Description).Select(f => $"{f.Label} {f.New}"))
         : string.Join("\n", Row.Fields.Select(f => $"{f.Label}: {f.Now} → {f.New}"));
     public string SimpleStatus => Row.Status switch
     {

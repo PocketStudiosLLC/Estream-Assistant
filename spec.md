@@ -24,7 +24,7 @@ eStream Assistant is a Windows 11 desktop app that lets the store owner, who is 
 
 ### 1.2 Non-goals (v1)
 
-- Adding new items, deactivating items, price batches, labels, vendors, purchase orders. Unknown barcodes are added in eStream by hand.
+- Deactivating items, purchase orders. (Adding new items came in v2.2.0: New-EsItem.ps1, see F2.5. Price batches, labels and vendors came in Phase C.)
 - Automating the eStream POS register (`eStreamPOS.exe`).
 - Writing to the eStream SQL database in any way.
 - Cloud Power Automate flows. These were tried and did not work with the personal account.
@@ -180,7 +180,7 @@ ScannerInput  ClaudeService ──tools──► ToolRouter ──► ChangeList
 - **F2.2** A detected scan runs a **direct lookup** with no Claude call and fills the item card.
 - **F2.3** Several scans in a row (within a configurable window, default 10 s) build a **scan list** shown in chat as one compact message. The owner can then type one change for all of them ("all to 3.99").
 - **F2.4** A scan is added to Claude's context as a short message, `[scanned] 60410079591 → LAYS ALL DRESS 220 g`, so later requests can refer to "this" or "these".
-- **F2.5** For an unknown barcode the app says: "Not in eStream. New items must be added in eStream by hand."
+- **F2.5** For an unknown barcode the item box says "Not in eStream" with a **New item…** button (v2.2.0). The form is filled in from what the app knows (receipt name and cost, category / deposit / fee from similar items, price from Settings > Pricing) and goes to Pending changes; SAVE makes it with `New-EsItem.ps1` (docs/store-pc-new-items.txt), dry run first. Stock is never set: it goes in on a stock sheet afterwards. In the chat, `new_item_draft` + `make_new_item` make one item after the owner's Yes.
 - **F2.6** Normalization and fallbacks follow §9.1.
 
 ### 6.3 Item card

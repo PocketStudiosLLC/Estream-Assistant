@@ -122,7 +122,7 @@ public sealed class DemoChatService(ToolExecutor tools) : IChatService
             reply = d.RootElement.TryGetProperty("found", out var f) && f.GetBoolean()
                 ? $"**{d.RootElement.GetProperty("description").GetString()}** is {d.RootElement.GetProperty("price").GetDecimal().ToString("C", CultureInfo.GetCultureInfo("en-CA"))}. " +
                   $"Unit cost is {d.RootElement.GetProperty("unit_cost").GetDecimal():C}, so the GM is {d.RootElement.GetProperty("gm_pct").GetDecimal():0.#}%.\n\n(Demo reply: no API key used.)"
-                : "That barcode isn't in eStream. New items have to be added in eStream by hand.\n\n(Demo reply.)";
+                : "That barcode isn't in eStream. Press New item… in the item box to make it.\n\n(Demo reply.)";
         }
         else
         {

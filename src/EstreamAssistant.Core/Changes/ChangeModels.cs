@@ -20,6 +20,11 @@ public sealed record ChangeRequest
     public string? ShelfCode { get; init; }
     /// <summary>A vendor to ADD to the item (Vendor tab, Current Vendor ID), e.g. 23 = Costco. Existing vendors stay.</summary>
     public int? VendorId { get; init; }
+    /// <summary>
+    /// Set = this row MAKES a new item in eStream (New-EsItem.ps1) with these values plus Price, For, CaseCost, Deposit,
+    /// Levy, Min, Max, ShelfCode and VendorId above. Stock is never set here: it goes in on a stock sheet afterwards.
+    /// </summary>
+    public NewItemSpec? NewItem { get; init; }
     public string Reason { get; init; } = "";
 
     /// <summary>Overlays the non-null fields of <paramref name="newer"/> on this request.</summary>
@@ -35,11 +40,30 @@ public sealed record ChangeRequest
         Max = newer.Max ?? Max,
         ShelfCode = newer.ShelfCode ?? ShelfCode,
         VendorId = newer.VendorId ?? VendorId,
+        NewItem = newer.NewItem ?? NewItem,
         Reason = string.IsNullOrWhiteSpace(newer.Reason) ? Reason : newer.Reason,
     };
 }
 
-public enum ChangeField { Price, For, CaseCost, Deposit, Levy, OnHand, Min, Max, ShelfCode, Vendor }
+public enum ChangeField { Price, For, CaseCost, Deposit, Levy, OnHand, Min, Max, ShelfCode, Vendor, Description, PosName, Size, Category, PacksPerCase, UnitsPerPack }
+
+/// <summary>
+/// The parts of a NEW item that an existing item's change never has. <see cref="PosName"/> and <see cref="Size"/> may be
+/// empty (the script then leaves eStream's defaults: the POS name is cut from the description).
+/// </summary>
+public sealed record NewItemSpec
+{
+    /// <summary>Report (Long) description, up to 50 characters.</summary>
+    public required string Description { get; init; }
+    /// <summary>POS Receipt description, up to 20 characters. Empty = the first 20 characters of the description.</summary>
+    public string PosName { get; init; } = "";
+    /// <summary>Size box on the Item tab (up to 20), e.g. "355 ML". Empty = none.</summary>
+    public string Size { get; init; } = "";
+    /// <summary>Category.CategoryID. Its department decides the taxes in eStream.</summary>
+    public required int CategoryId { get; init; }
+    public decimal PacksPerCase { get; init; } = 1;
+    public decimal UnitsPerPack { get; init; } = 1;
+}
 
 /// <summary>One field going from Now to New, e.g. Price $4.29 → $4.79.</summary>
 public sealed record FieldChange(ChangeField Field, string Now, string New, decimal NowValue, decimal NewValue)
@@ -50,6 +74,9 @@ public sealed record FieldChange(ChangeField Field, string Now, string New, deci
         ChangeField.OnHand => "On hand",
         ChangeField.Levy => "Fee/levy",
         ChangeField.ShelfCode => "Shelf code",
+        ChangeField.PosName => "POS name",
+        ChangeField.PacksPerCase => "Packs/case",
+        ChangeField.UnitsPerPack => "Units/pack",
         _ => Field.ToString(),
     };
 
@@ -99,7 +126,12 @@ public sealed record ChangeRow
     /// <summary>The last dry run sent this row through a price batch (not the item editor); SAVE does the same.</summary>
     public bool ViaPriceBatch { get; init; }
 
-    public string ChangesText => Fields.Count == 0 ? "" : string.Join("; ", Fields);
+    /// <summary>This row makes a new item in eStream (it isn't there yet).</summary>
+    public bool IsNew => Request.NewItem is not null;
+
+    public string ChangesText => Fields.Count == 0 ? "" : IsNew
+        ? "NEW ITEM: " + string.Join("; ", Fields.Select(f => $"{f.Label} {f.New}"))
+        : string.Join("; ", Fields);
 }
 
 /// <summary>The group a price change spreads to, kept so the save can report the other items afterwards.</summary>

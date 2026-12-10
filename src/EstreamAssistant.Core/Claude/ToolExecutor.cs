@@ -54,6 +54,9 @@ public sealed class ToolExecutor
     /// </summary>
     public Func<string, Task<bool>>? AskOwner { get; set; }
 
+    /// <summary>Set by the app: fills in new items (new_item_draft).</summary>
+    public NewItemDrafter? Drafter { get; set; }
+
     public ToolExecutor(ItemLookupService lookup, AppSettings settings, PendingChanges? pending = null, Counts.StockCounts? counts = null,
         Receipts.ReceiptSession? receipt = null, Reports.ReportService? reports = null, Labels.LabelQueue? labels = null,
         Labels.EStreamLabels? eStreamLabels = null)
@@ -84,6 +87,8 @@ public sealed class ToolExecutor
                 ChatTools.StageChanges => await StageChangesAsync(input, ct).ConfigureAwait(false),
                 ChatTools.StageShelfCodes => await StageShelfCodesAsync(input, ct).ConfigureAwait(false),
                 ChatTools.ChangeItemNow => await ChangeItemNowAsync(input, ct).ConfigureAwait(false),
+                ChatTools.NewItemDraft => await NewItemDraftAsync(input, ct).ConfigureAwait(false),
+                ChatTools.MakeNewItem => await MakeNewItemAsync(input, ct).ConfigureAwait(false),
                 ChatTools.RunDryRun => await RunDryRunAsync(ct).ConfigureAwait(false),
                 ChatTools.StockCountPreview => await StockCountPreviewAsync(input, ct).ConfigureAwait(false),
                 ChatTools.CreateStockSheet => await CreateStockSheetAsync(input, ct).ConfigureAwait(false),
@@ -129,7 +134,7 @@ public sealed class ToolExecutor
             {
                 found = false,
                 upc = r.Normalized,
-                message = "Not in eStream. New items must be added in eStream by hand.",
+                message = "Not in eStream. To add it, use new_item_draft, show the owner the values, then make_new_item.",
             }, Json), false);
 
         var i = r.Item;
@@ -379,6 +384,141 @@ public sealed class ToolExecutor
             return new(JsonSerializer.Serialize(Result(save.Applied == 1 ? "changed" : "problem",
                 left?.Message is { Length: > 0 } lm ? lm : save.Summary, row.ChangesText,
                 save.Applied == 1 ? "Tell the owner it's changed (Now -> New), in one line." : "Tell the owner what went wrong and to check the item in eStream."), Json), false);
+        }
+        finally
+        {
+            if (!Direct.IsRunning) Direct.Clear();
+        }
+    }
+
+    private async Task<ToolOutcome> NewItemDraftAsync(IReadOnlyDictionary<string, JsonElement> input, CancellationToken ct)
+    {
+        if (Drafter is null) throw new ToolInputException("New items aren't available.");
+        var d = input.ToDictionary(p => p.Key, p => p.Value);
+        var upc = GetString(d, "upc", 40);
+        if (!UpcNormalizer.LooksLikeUpc(upc)) throw new ToolInputException($"'{upc}' isn't a UPC.");
+        var found = await _lookup.LookupUpcAsync(upc, ct).ConfigureAwait(false);
+        if (found.Item is { } there)
+            return new(JsonSerializer.Serialize(new
+            {
+                already_in_estream = true,
+                upc = there.Upc.ToString(CultureInfo.InvariantCulture),
+                description = there.Description,
+                next = "It's already in eStream: change it with change_item_now or stage_changes instead.",
+            }, Json), false, found);
+        var draft = await Drafter.DraftAsync(new NewItemHints
+        {
+            Upc = upc,
+            Name = GetString(d, "name", 200),
+            Size = NullableString(d, "size", 60) ?? "",
+            CasePrice = NullableDecimal(d, "case_cost"),
+            PacksPerCase = NullableInt(d, "packs_per_case"),
+            UnitsPerPack = NullableInt(d, "units_per_pack"),
+            Price = NullableDecimal(d, "price"),
+            For = NullableInt(d, "for"),
+            CategoryId = NullableInt(d, "category_id"),
+            Deposit = NullableInt(d, "deposit"),
+            Levy = NullableInt(d, "levy"),
+            ShelfCode = NullableString(d, "shelf_code", 40),
+            VendorId = NullableInt(d, "vendor_id"),
+        }, ct).ConfigureAwait(false);
+        var codes = _codes ??= await _lookup.Repository.GetCodesAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<CategoryInfo> categories = [];
+        try { categories = await _lookup.Repository.GetCategoriesAsync(ct).ConfigureAwait(false); } catch (Exception ex) when (ex is not OperationCanceledException) { }
+        var check = NewItemValidator.Validate(found, draft.Request, codes, categories);
+        var r = draft.Request;
+        var spec = draft.Spec;
+        return new(JsonSerializer.Serialize(new
+        {
+            already_in_estream = false,
+            upc = UpcNormalizer.Normalize(upc).TrimStart('0'),
+            description = spec.Description,
+            pos_name = spec.PosName,
+            size = spec.Size,
+            category_id = spec.CategoryId,
+            category = draft.Category?.Name.Trim(),
+            price = r.Price,
+            @for = r.For,
+            case_cost = r.CaseCost,
+            packs_per_case = spec.PacksPerCase,
+            units_per_pack = spec.UnitsPerPack,
+            deposit = r.Deposit,
+            levy = r.Levy,
+            shelf_code = r.ShelfCode,
+            vendor_id = r.VendorId,
+            where_guesses_came_from = draft.Notes,
+            similar_items = draft.LookAlikes,
+            passes_safety_rules = check.IsValid,
+            problem = check.SkipReason,
+            next = check.IsValid
+                ? "Show the owner these values in short lines and ask if they're right. When they agree (with any changes), call make_new_item."
+                : "Tell the owner what's missing or wrong in plain words and ask for it.",
+        }, Json), false);
+    }
+
+    private async Task<ToolOutcome> MakeNewItemAsync(IReadOnlyDictionary<string, JsonElement> input, CancellationToken ct)
+    {
+        if (Direct is null || AskOwner is null || _pending is null) throw new ToolInputException("Making new items from the chat isn't available.");
+        if (Direct.IsRunning || _pending.IsRunning) throw new ToolInputException("A dry run or save is running. Wait for it to finish.");
+        var d = input.ToDictionary(p => p.Key, p => p.Value);
+        var upc = GetString(d, "upc", 40);
+        if (!UpcNormalizer.LooksLikeUpc(upc)) throw new ToolInputException($"'{upc}' isn't a UPC.");
+        var req = new ChangeRequest
+        {
+            Upc = upc,
+            Price = GetDecimal(d, "price"),
+            For = GetInt(d, "for"),
+            CaseCost = GetDecimal(d, "case_cost"),
+            Deposit = GetInt(d, "deposit"),
+            Levy = GetInt(d, "levy"),
+            Min = NullableDecimal(d, "min"),
+            Max = NullableDecimal(d, "max"),
+            ShelfCode = NullableString(d, "shelf_code", 40) is { Length: > 0 } sc ? sc.Trim() : null,
+            VendorId = NullableInt(d, "vendor_id"),
+            Reason = d.TryGetValue("reason", out var reason) && reason.ValueKind == JsonValueKind.String ? Clip(reason.GetString() ?? "", 200) : "",
+            NewItem = new NewItemSpec
+            {
+                Description = GetString(d, "description", 200).Trim(),
+                PosName = GetString(d, "pos_name", 100).Trim(),
+                Size = GetString(d, "size", 100).Trim(),
+                CategoryId = GetInt(d, "category_id"),
+                PacksPerCase = GetInt(d, "packs_per_case"),
+                UnitsPerPack = GetInt(d, "units_per_pack"),
+            },
+        };
+
+        object Result(string result, string message, string values = "", string next = "") => new { result, upc, values, message, next };
+        Direct.Clear();
+        try
+        {
+            var staged = (await Direct.StageAsync([req], ct).ConfigureAwait(false)).Single();
+            if (!staged.Staged)
+                return new(JsonSerializer.Serialize(Result("not made", staged.Message, staged.ChangesText,
+                    "Tell the owner why in a few words. Nothing was made."), Json), false);
+
+            var row = Direct.Rows[0];
+            var lines = string.Join("\n", row.Fields.Select(f => $"{f.Label}: {f.New}"));
+            var warn = row.Warnings.Count > 0 ? "\n\n" + string.Join("\n", row.Warnings) : "";
+            var question = $"May I use the mouse and keyboard to make this NEW item in eStream?\n\nBarcode: {row.Upc}\n{lines}{warn}" +
+                           "\n\nStock stays 0: add it on a stock sheet after.\nDon't touch the mouse or keyboard until it's done (a few minutes).";
+            if (!await AskOwner(question).ConfigureAwait(false))
+                return new(JsonSerializer.Serialize(Result("cancelled", "The owner said No. Nothing was made.", row.ChangesText,
+                    "Say it wasn't made, in one line."), Json), false);
+
+            var dry = await Direct.DryRunAsync(ct).ConfigureAwait(false);
+            if (!dry.Passed)
+            {
+                var why = Direct.Rows.FirstOrDefault()?.Message is { Length: > 0 } m ? m : dry.Summary;
+                return new(JsonSerializer.Serialize(Result("failed at the check", why, row.ChangesText,
+                    "Nothing was made. Tell the owner why in plain words."), Json), false);
+            }
+            var save = await Direct.SaveAsync(dry.Hash, CancellationToken.None).ConfigureAwait(false);
+            var left = Direct.Rows.FirstOrDefault();
+            return new(JsonSerializer.Serialize(Result(save.Applied == 1 ? "made" : "problem",
+                left?.Message is { Length: > 0 } lm ? lm : save.Summary, row.ChangesText,
+                save.Applied == 1
+                    ? "Tell the owner it's made, in one line. Its stock is 0: received stock goes in on a stock sheet (scan it on the Building tab or count it)."
+                    : "Tell the owner what went wrong and to check the barcode in eStream (Inventory Items List) before trying again."), Json), false);
         }
         finally
         {

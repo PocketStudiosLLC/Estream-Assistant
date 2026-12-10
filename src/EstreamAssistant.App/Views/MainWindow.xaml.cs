@@ -42,6 +42,7 @@ public partial class MainWindow : Window
 
         vm.FocusScanBoxRequested += (_, _) => FocusScanBoxWhenIdle();
         vm.ConfirmSave = rows => new ConfirmSaveWindow(rows, vm.ExecutorDrivesEStream) { Owner = this }.ShowDialog() == true;
+        vm.ShowNewItem = item => new NewItemWindow(item) { Owner = this }.ShowDialog() == true;
         vm.RunFinished += async (_, _) => { if (vm.History is not null) await vm.History.Refresh(); };
         Tabs.SelectionChanged += async (_, e) =>
         {

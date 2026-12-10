@@ -16,7 +16,8 @@ public sealed record StageOutcome(string Upc, bool Staged, string Description, s
 /// The change list that passed (or failed) a dry run. Apply must use exactly these CSVs (hash checked):
 /// <paramref name="Csv"/> for the item editor engine, <paramref name="BatchCsv"/> for the price batch (empty = none).
 /// </summary>
-public sealed record DryRunRecord(int Version, string Csv, string Hash, bool Passed, DateTime Time, string Summary, string BatchCsv = "");
+/// <paramref name="NewCsv"/> is the new items CSV for New-EsItem.ps1 (empty = none).
+public sealed record DryRunRecord(int Version, string Csv, string Hash, bool Passed, DateTime Time, string Summary, string BatchCsv = "", string NewCsv = "");
 
 public sealed record SaveRecord(bool Ok, DateTime Time, string Summary, int Applied, int Unverified, int Failed, int Skipped);
 
@@ -65,6 +66,9 @@ public sealed class PendingChanges
     /// price batch instead of opening each item's editor. Null or unavailable = everything goes through the item editor.
     /// </summary>
     public IPriceBatchExecutor? PriceBatches { get; set; }
+    /// <summary>Set by the app: makes new items (New-EsItem.ps1). Null or unavailable = new-item rows are skipped with what to do.</summary>
+    public INewItemExecutor? NewItems { get; set; }
+    private IReadOnlyList<CategoryInfo>? _categories;
     /// <summary>
     /// Automatic, no setting: 4+ items that only change price / For / case cost go in one batch (one eStream screen,
     /// one apply); fewer go through the item editor. Measured on the store PC (test 2): the editor takes ~33 s an item
@@ -77,12 +81,13 @@ public sealed class PendingChanges
     public Func<IReadOnlyCollection<int>> ProtectedBatches { get; set; } = () => [];
 
     /// <summary>The hash SAVE checks: the item CSV, plus the price batch CSV when there is one.</summary>
-    public static string PlanHash(string itemCsv, string batchCsv) =>
-        batchCsv.Length == 0 ? ChangesCsv.Hash(itemCsv) : ChangesCsv.Hash(itemCsv + "\n# price batch\n" + batchCsv);
+    public static string PlanHash(string itemCsv, string batchCsv, string newCsv = "") =>
+        ChangesCsv.Hash(itemCsv + (batchCsv.Length == 0 ? "" : "\n# price batch\n" + batchCsv) + (newCsv.Length == 0 ? "" : "\n# new items\n" + newCsv));
 
     /// <summary>Which rows go through the item editor and which through a price batch.</summary>
     internal (List<ChangeRow> Item, List<ChangeRow> Batch) Route(IReadOnlyList<ChangeRow> rows)
     {
+        rows = rows.Where(r => !r.IsNew).ToList();
         if (PriceBatchMinItems <= 0 || PriceBatches is not { IsAvailable: true }) return (rows.ToList(), []);
         var fits = rows.Where(PriceBatchCsv.Fits).ToList();
         if (fits.Count < PriceBatchMinItems) return (rows.ToList(), []);
@@ -142,10 +147,32 @@ public sealed class PendingChanges
         {
             if (IsRunning) { outcomes.Add(new(req.Upc, false, "", "", "A dry run is running. Wait for it to finish.")); continue; }
 
+            if (req.NewItem is not null)
+            {
+                var newRow = await BuildNewAsync(req, codes, ct).ConfigureAwait(false);
+                bool full = false;
+                lock (_gate)
+                {
+                    var at = _rows.FindIndex(r => r.Upc == newRow.Upc);
+                    if (at < 0 && _rows.Count >= MaxRows) full = true;
+                    else
+                    {
+                        if (at >= 0) _rows[at] = newRow; else _rows.Add(newRow);
+                        Version++;
+                    }
+                }
+                outcomes.Add(full
+                    ? new(req.Upc, false, newRow.Description, "", $"The list is full ({MaxRows} rows). Dry run and save these first.")
+                    : new StageOutcome(req.Upc, newRow.Status == RowStatus.Staged, newRow.Description, newRow.ChangesText,
+                        newRow.Status == RowStatus.Staged ? "New item added to pending changes. Needs a dry run." : "Skipped: " + newRow.Message)
+                    { Warnings = newRow.Warnings });
+                continue;
+            }
+
             var found = await _lookup.LookupUpcAsync(req.Upc, ct).ConfigureAwait(false);
             if (found.Item is null)
             {
-                outcomes.Add(new(req.Upc, false, "", "", "Not in eStream. New items have to be added in eStream by hand."));
+                outcomes.Add(new(req.Upc, false, "", "", "Not in eStream. To make it, stage it as a new item (with its name, category, price and cost)."));
                 continue;
             }
             var item = found.Item;
@@ -242,6 +269,11 @@ public sealed class PendingChanges
             var rebuilt = new List<ChangeRow>();
             foreach (var r in snapshot)
             {
+                if (r.IsNew)
+                {
+                    rebuilt.Add(await BuildNewAsync(r.Request, codes, ct, refreshCategories: true).ConfigureAwait(false));
+                    continue;
+                }
                 var item = await _lookup.Repository.GetByBarcodeAsync(r.Upc, ct).ConfigureAwait(false);
                 var ctx = item is null ? ItemContext.Empty : await _lookup.GetContextAsync(item, ct).ConfigureAwait(false);
                 rebuilt.Add(Build(item, r.Request, codes, r.ForceConfirmed, ctx));
@@ -254,11 +286,22 @@ public sealed class PendingChanges
             }
 
             var (itemRows, batchRows) = Route(toRun);
+            var newRows = toRun.Where(r => r.IsNew).ToList();
             var csv = itemRows.Count > 0 ? ChangesCsv.Write(itemRows) : "";
             var batchCsv = batchRows.Count > 0 ? PriceBatchCsv.Write(batchRows) : "";
+            var newCsv = newRows.Count > 0 ? NewItemsCsv.Write(newRows) : "";
             var viaBatch = batchRows.Select(r => r.Upc).ToHashSet();
             var byUpc = new Dictionary<long, EngineResult>();
-            string? itemError = null, batchError = null;
+            string? itemError = null, batchError = null, newError = null;
+            if (newRows.Count > 0)
+            {
+                var maker = NewItems!;
+                _log?.Info($"Dry run of {newRows.Count} new item(s) ({maker.Name}):\n{newCsv}");
+                var run = await maker.DryRunAsync(newCsv, newRows.Count, ct).ConfigureAwait(false);
+                if (run.ResultsFile is not null) _log?.Info($"New item dry run results: {Path.GetFileName(run.ResultsFile)}");
+                newError = run.Error;
+                Collect(run.Results, byUpc);
+            }
             if (itemRows.Count > 0)
             {
                 _log?.Info($"Dry run ({_executor.Name}) of {itemRows.Count} rows:\n{csv}");
@@ -282,7 +325,7 @@ public sealed class PendingChanges
                 if (r.Status != RowStatus.Staged) return r with { ViaPriceBatch = false };
                 bool batch = viaBatch.Contains(r.Upc);
                 r = r with { ViaPriceBatch = batch };
-                var error = batch ? batchError : itemError;
+                var error = r.IsNew ? newError : batch ? batchError : itemError;
                 if (error is not null) return r with { Status = RowStatus.Failed, Message = error };
                 if (!byUpc.TryGetValue(r.Upc, out var res))
                     return r with { Status = RowStatus.Failed, Message = "The engine returned no result for this row." };
@@ -290,14 +333,15 @@ public sealed class PendingChanges
                 var msg = OldEngineShelfCode(r, res) ?? (res.Message.Length > 0 ? res.Message : res.Status);
                 if (status == RowStatus.Unknown) msg = $"Unknown engine status \"{res.Status}\". {res.Message}".Trim();
                 if (batch && status == RowStatus.DryRunOk) msg = "Price batch dry run OK (the batch was made, checked and deleted).";
+                if (r.IsNew && status == RowStatus.DryRunOk && msg.Length == 0) msg = "New item dry run OK (typed in, then Exit without saving).";
                 return r with { Status = status, Message = msg, EngineStatus = res.Status };
             }).ToList();
 
             int ok = final.Count(r => r.Status == RowStatus.DryRunOk);
             int bad = final.Count(r => r.Status is RowStatus.Failed or RowStatus.Unknown or RowStatus.Unverified or RowStatus.Applied);
             int skipped = final.Count(r => r.Status == RowStatus.Skipped);
-            var runError = itemError ?? batchError;
-            bool passed = itemError is null && batchError is null && ok > 0 && bad == 0;
+            var runError = itemError ?? batchError ?? newError;
+            bool passed = itemError is null && batchError is null && newError is null && ok > 0 && bad == 0;
             var summary = runError ?? $"Dry run: {ok} OK, {skipped} skipped, {bad} failed."
                 + (batchRows.Count > 0 ? $" {batchRows.Count} price change{(batchRows.Count == 1 ? "" : "s")} go{(batchRows.Count == 1 ? "es" : "")} through one eStream price batch." : "");
 
@@ -305,7 +349,7 @@ public sealed class PendingChanges
             {
                 _rows = final;
                 Version++;
-                LastDryRun = new(Version, csv, PlanHash(csv, batchCsv), passed, DateTime.Now, summary, batchCsv);
+                LastDryRun = new(Version, csv, PlanHash(csv, batchCsv, newCsv), passed, DateTime.Now, summary, batchCsv, newCsv);
             }
             _log?.Info(summary);
             return LastDryRun!;
@@ -343,22 +387,36 @@ public sealed class PendingChanges
         {
             if (!CanSave || LastDryRun is null)
                 return new(false, DateTime.Now, SaveBlockedReason ?? "SAVE isn't available.", 0, 0, 0, 0);
-            if (LastDryRun.Hash != confirmedHash || PlanHash(LastDryRun.Csv, LastDryRun.BatchCsv) != confirmedHash)
+            if (LastDryRun.Hash != confirmedHash || PlanHash(LastDryRun.Csv, LastDryRun.BatchCsv, LastDryRun.NewCsv) != confirmedHash)
                 return new(false, DateTime.Now, "The change list doesn't match the one that passed the dry run. Run the dry run again.", 0, 0, 0, 0);
             dry = LastDryRun;
             toSave = _rows.Where(r => r.Status == RowStatus.DryRunOk).ToList();
             IsRunning = true;
         }
-        var itemSave = toSave.Where(r => !r.ViaPriceBatch).ToList();
+        var newSave = toSave.Where(r => r.IsNew).ToList();
+        var itemSave = toSave.Where(r => !r.ViaPriceBatch && !r.IsNew).ToList();
         var batchSave = toSave.Where(r => r.ViaPriceBatch).ToList();
         Raise(Changed);
         WorkStarted?.Invoke(this, new WorkInfo(true, toSave.Count, batchSave.Count));
-        var journal = WriteJournal(dry.Csv + (dry.BatchCsv.Length > 0 ? "# price batch\r\n" + dry.BatchCsv : ""), toSave.Count);
-        _log?.Info($"SAVE confirmed by the owner: {toSave.Count} rows ({_executor.Name}{(batchSave.Count > 0 ? $", {batchSave.Count} through a price batch" : "")}), hash {dry.Hash[..12]}:\n{dry.Csv}{dry.BatchCsv}");
+        var journal = WriteJournal(dry.Csv + (dry.BatchCsv.Length > 0 ? "# price batch\r\n" + dry.BatchCsv : "")
+                                   + (dry.NewCsv.Length > 0 ? "# new items\r\n" + dry.NewCsv : ""), toSave.Count);
+        _log?.Info($"SAVE confirmed by the owner: {toSave.Count} rows ({_executor.Name}{(batchSave.Count > 0 ? $", {batchSave.Count} through a price batch" : "")}{(newSave.Count > 0 ? $", {newSave.Count} new item(s)" : "")}), hash {dry.Hash[..12]}:\n{dry.Csv}{dry.BatchCsv}{dry.NewCsv}");
         try
         {
             var byUpc = new Dictionary<long, EngineResult>();
-            string? itemError = null;
+            string? itemError = null, newError = null;
+            if (newSave.Count > 0 && dry.NewCsv.Length > 0)
+            {
+                if (NewItems is not { IsAvailable: true }) newError = "The new item script (New-EsItem.ps1) isn't in the engine folder any more.";
+                else
+                {
+                    // Never cancelled half-way: a half-made item is worse than waiting.
+                    var run = await NewItems.ApplyAsync(dry.NewCsv, newSave.Count, CancellationToken.None).ConfigureAwait(false);
+                    if (run.ResultsFile is not null) _log?.Info($"New item save results: {Path.GetFileName(run.ResultsFile)}");
+                    newError = run.Error;
+                    Collect(run.Results, byUpc);
+                }
+            }
             if (itemSave.Count > 0 && dry.Csv.Length > 0)
             {
                 // Never cancelled half-way: an apply runs to the end (or the engine's timeout).
@@ -387,7 +445,7 @@ public sealed class PendingChanges
             foreach (var r in current)
             {
                 if (r.Status != RowStatus.DryRunOk) { final.Add(r); continue; }
-                var error = r.ViaPriceBatch ? batch.Error : itemError;
+                var error = r.IsNew ? newError : r.ViaPriceBatch ? batch.Error : itemError;
                 // A run that was stopped half-way still reports the items it finished.
                 if (error is not null && !r.ViaPriceBatch && byUpc.ContainsKey(r.Upc)) error = null;
                 if (error is not null)
@@ -407,6 +465,13 @@ public sealed class PendingChanges
                     // The app reads the values back too (F4.5). The engine already did; this is a second check.
                     var item = await _lookup.Repository.GetByBarcodeAsync(r.Upc, ct).ConfigureAwait(false);
                     var mismatch = ReadBackMismatch(item, r.Fields);
+                    if (r.IsNew && mismatch is null && item is not null)
+                    {
+                        msg = "New item made in eStream. " + (msg.Length > 0 ? msg : "");
+                        Labels?.Add([new(item.Upc, item.Description, item.Price, item.For, DateTime.Now, "New item made by the app")]);
+                        final.Add(r with { Status = status, Message = msg.Trim(), EngineStatus = res.Status });
+                        continue;
+                    }
                     if (mismatch is not null) { status = RowStatus.Unverified; msg = mismatch; }
                     else if (r.Group is not null && item is not null)
                         msg = (msg + " " + await GroupAfterSaveAsync(item, ct).ConfigureAwait(false)).Trim();
@@ -429,7 +494,7 @@ public sealed class PendingChanges
             int unverified = final.Count(r => r.Status == RowStatus.Unverified);
             int failed = final.Count(r => toSave.Any(t => t.Upc == r.Upc) && r.Status is RowStatus.Failed or RowStatus.Unknown);
             int skipped = final.Count(r => toSave.Any(t => t.Upc == r.Upc) && r.Status == RowStatus.Skipped);
-            var runError = itemError ?? batch.Error;
+            var runError = newError ?? itemError ?? batch.Error;
             var summary = (runError is not null
                 ? $"The save had a problem: {runError}"
                 : $"Saved: {applied} applied, {unverified} unverified, {failed} failed, {skipped} skipped.")
@@ -615,6 +680,13 @@ public sealed class PendingChanges
                     bad.Add($"Vendor {f.NewValue:0} isn't on the item (the store PC may need docs/store-pc-vendor.txt)");
                 continue;
             }
+            if (f.Field == ChangeField.Description)
+            {
+                if (!string.Equals(item.Description.Trim(), f.New.Trim(), StringComparison.OrdinalIgnoreCase))
+                    bad.Add($"Description is '{item.Description.Trim()}', expected '{f.New}'");
+                continue;
+            }
+            if (f.Field is ChangeField.PosName or ChangeField.Size) continue; // not read by the item query; the script checks them
             decimal actual = f.Field switch
             {
                 ChangeField.Price => item.Price,
@@ -625,6 +697,9 @@ public sealed class PendingChanges
                 ChangeField.OnHand => item.OnHand,
                 ChangeField.Min => item.Min,
                 ChangeField.Max => item.Max,
+                ChangeField.Category => item.CategoryId,
+                ChangeField.PacksPerCase => item.PacksPerCase,
+                ChangeField.UnitsPerPack => item.UnitsPerPack,
                 _ => f.NewValue,
             };
             if (actual != f.NewValue) bad.Add($"{f.Label} is {actual.ToString("0.##", CultureInfo.InvariantCulture)}, expected {f.NewValue.ToString("0.##", CultureInfo.InvariantCulture)}");
@@ -734,6 +809,52 @@ public sealed class PendingChanges
             Group = group,
             InMixMatchGroup = ctx.Group is not null,
         };
+    }
+
+    /// <summary>A new-item row: re-checked against eStream (the barcode must still be free) and the safety rules.</summary>
+    private async Task<ChangeRow> BuildNewAsync(ChangeRequest req, CodeTables codes, CancellationToken ct, bool refreshCategories = false)
+    {
+        var spec = req.NewItem!;
+        var found = await _lookup.LookupUpcAsync(req.Upc, ct).ConfigureAwait(false);
+        var categories = await CategoriesAsync(ct, refreshCategories).ConfigureAwait(false);
+        var v = NewItemValidator.Validate(found, req, codes, categories);
+        if (v.IsValid && NewItems is not { IsAvailable: true })
+            v = v with { SkipReason = "The store PC can't make new items yet. Give it docs/store-pc-new-items.txt." };
+        var digits = EstreamAssistant.Core.Upc.UpcNormalizer.Normalize(req.Upc).TrimStart('0');
+        long.TryParse(digits.Length is > 0 and <= 18 ? digits : "0", NumberStyles.None, CultureInfo.InvariantCulture, out var upc);
+        var warnings = new List<string>();
+        decimal? gm = null;
+        if (v.IsValid && req.Price is decimal price && req.CaseCost is decimal cc && cc > 0)
+        {
+            var unit = PricingCalculator.SellCost(cc, spec.PacksPerCase, spec.UnitsPerPack, 0);
+            var forQty = Math.Max(1, req.For ?? 1);
+            gm = PricingCalculator.GrossMarginPct(price / forQty, unit);
+            if (price / forQty <= unit) warnings.Add($"The price is at or below the cost of one item ({ChangeValidator.M(unit)}).");
+        }
+        if (v.IsValid && (req.CaseCost ?? 0) == 0) warnings.Add("No cost: eStream will show no margin until a cost is set.");
+        return new ChangeRow
+        {
+            Upc = upc,
+            Description = spec.Description.Trim(),
+            Request = req with { Upc = upc.ToString(CultureInfo.InvariantCulture) },
+            Fields = v.Fields,
+            Status = v.IsValid ? RowStatus.Staged : RowStatus.Skipped,
+            Message = v.SkipReason ?? "New item. Needs a dry run.",
+            GmNew = gm,
+            Warnings = warnings,
+        };
+    }
+
+    private async Task<IReadOnlyList<CategoryInfo>> CategoriesAsync(CancellationToken ct, bool refresh = false)
+    {
+        if (_categories is { Count: > 0 } && !refresh) return _categories;
+        try { _categories = await _lookup.Repository.GetCategoriesAsync(ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log?.Error("Reading the categories failed", ex);
+            _categories ??= [];
+        }
+        return _categories;
     }
 
     private async Task<CodeTables> CodesAsync(CancellationToken ct, bool refresh = false)

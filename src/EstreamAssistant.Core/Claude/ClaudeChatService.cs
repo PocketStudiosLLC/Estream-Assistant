@@ -544,6 +544,8 @@ public sealed class ClaudeChatService : IChatService
             ChatTools.PriceReceiptLines => "Working out prices for the receipt…",
             ChatTools.StockReport => "Making the stock report…",
             ChatTools.StockSheets => "Reading stock sheets…",
+            ChatTools.NewItemDraft => "Filling in the new item…",
+            ChatTools.MakeNewItem => "Asking you before making the new item…",
             _ => "Working…",
         };
     }

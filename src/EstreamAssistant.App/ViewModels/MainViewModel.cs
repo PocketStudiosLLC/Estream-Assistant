@@ -78,6 +78,58 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Set by the window: shows a Yes/No dialog (title, text) and returns true for Yes.</summary>
     public Func<string, string, bool> Confirm { get; set; } = (_, _) => false;
 
+    // --- new items ------------------------------------------------------------
+
+    /// <summary>Set by the app: fills in a new item from what's known.</summary>
+    public NewItemDrafter? Drafter { get; set; }
+    /// <summary>Set by the window: shows the New item form (true = it went into Pending changes).</summary>
+    public Func<NewItemViewModel, bool> ShowNewItem { get; set; } = _ => false;
+
+    /// <summary>A barcode just scanned that isn't in eStream (the item box offers New item…); "" = none.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUnknownBarcode))] private string _unknownBarcode = "";
+    public bool HasUnknownBarcode => UnknownBarcode.Length > 0 && CurrentItem is null;
+
+    /// <summary>The markup/margin a new item in <paramref name="category"/> gets (Settings > Pricing).</summary>
+    public Core.Pricing.DefaultRule RuleForCategory(CategoryInfo? category) =>
+        Core.Pricing.DefaultPricing.For(_settings.MarginSource, _settings.DefaultPricingMode, _settings.DefaultMarkupPct,
+            _settings.MarginSource == Core.Pricing.MarginSource.Category ? category : null);
+
+    /// <summary>
+    /// Opens the New item form, filled in from <paramref name="hints"/> (or from <paramref name="existing"/>, a new item
+    /// already in Pending changes). True when the owner put it in Pending changes.
+    /// </summary>
+    public async Task<bool> OpenNewItemAsync(NewItemHints hints, ChangeRequest? existing = null)
+    {
+        if (Drafter is null) return false;
+        if (IsWorking) { Add(FeedKind.App, "Wait for the dry run or save to finish first."); return false; }
+        NewItemDraft draft;
+        IReadOnlyList<CategoryInfo> categories;
+        try
+        {
+            categories = await _lookup.Repository.GetCategoriesAsync();
+            draft = existing?.NewItem is not null
+                ? new NewItemDraft(existing, categories.FirstOrDefault(c => c.Id == existing.NewItem.CategoryId), [], [])
+                : await Drafter.DraftAsync(hints);
+        }
+        catch (Exception ex)
+        {
+            _log.Error("Filling in a new item failed", ex);
+            Add(FeedKind.Error, "Couldn't read the categories from eStream. Check the database light at the top right, then try again.");
+            return false;
+        }
+        var vm = new NewItemViewModel(draft, categories, _codes, RuleForCategory, _settings.PriceEndings,
+            async req => (await _pending.StageAsync([req]))[0]);
+        if (!ShowNewItem(vm)) return false;
+        Add(FeedKind.App, $"New item {vm.Description.Trim().ToUpperInvariant()} ({vm.Barcode}) is in Pending changes. Press SAVE to make it in eStream.");
+        _chat.AddContextNote($"[owner added a NEW item to Pending changes] {vm.Description.Trim().ToUpperInvariant()} barcode {vm.Barcode}.");
+        if (UnknownBarcode == vm.Barcode) UnknownBarcode = "";
+        return true;
+    }
+
+    [RelayCommand]
+    private Task NewItemForUnknown() =>
+        UnknownBarcode.Length == 0 ? Task.CompletedTask : OpenNewItemAsync(new NewItemHints { Upc = UnknownBarcode, Reason = "New item, scanned" });
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(DryRunCommand), nameof(SaveCommand), nameof(ClearPendingCommand), nameof(StageReceiptCommand), nameof(ReceiptStockSheetCommand), nameof(SaveReceiptForLaterCommand))]
     private bool _isWorking;
@@ -328,6 +380,11 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task EditPending(PendingRowViewModel? row)
     {
         if (row is null || IsWorking) return;
+        if (row.Row.IsNew)
+        {
+            await OpenNewItemAsync(new NewItemHints { Upc = row.UpcText }, row.Row.Request);
+            return;
+        }
         await LookupUpcAsync(row.UpcText, fromScan: false);
         if (CurrentItem?.Item.Upc == row.Upc) await StartEdit();
     }
@@ -400,7 +457,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private string _scanText = "";
     [ObservableProperty] private bool _isBusy;
-    [ObservableProperty] private ItemCardViewModel? _currentItem;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUnknownBarcode))] private ItemCardViewModel? _currentItem;
 
     [ObservableProperty] private StatusLevel _eStreamStatus;
     [ObservableProperty] private string _eStreamStatusText = "Checking eStream…";
@@ -818,11 +875,19 @@ public sealed partial class MainViewModel : ObservableObject
             if (r.Item is null)
             {
                 Add(FeedKind.App, fromScan
-                    ? $"Scanned {code}: not in eStream. New items have to be added in eStream by hand for now."
+                    ? $"Scanned {code}: not in eStream. Press New item… in the item box to make it."
                     : $"No item with UPC {code} in eStream.");
+                if (Core.Upc.UpcNormalizer.LooksLikeUpc(code))
+                {
+                    Edit = null;
+                    CurrentItem = null;
+                    UnknownBarcode = Core.Upc.UpcNormalizer.Normalize(code);
+                    ItemShownRequested?.Invoke(this, EventArgs.Empty);
+                }
                 return null;
             }
 
+            UnknownBarcode = "";
             CurrentItem = new ItemCardViewModel(r.Item, r.Note, _codes);
             _ = CurrentItem.LoadContextAsync(_lookup);
             ItemShownRequested?.Invoke(this, EventArgs.Empty);

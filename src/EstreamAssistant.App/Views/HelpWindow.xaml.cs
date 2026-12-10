@@ -38,6 +38,14 @@ public partial class HelpWindow : Window
             "or Export CSV to save the stock sheet as a file. " +
             "Press Done to put the receipt away, or Delete to throw it out. This tab doesn't use Claude.",
             []),
+        new("New items",
+            "A barcode that isn't in eStream can be made as a new item. Scan it: the item box says Not in eStream, press New item…. " +
+            "On a receipt, scan the row's barcode and press New item… next to Leave it out. The form is filled in from what the app " +
+            "knows: the name and cost from the receipt, the category, deposit and fee from items with a similar name, and the price " +
+            "from Settings > Pricing. Check it, then Add to changes. Several new items can wait in Pending changes; SAVE makes them " +
+            "all. The new item's stock is 0: the receipt row is ready once SAVE has made it, then make the stock sheet as usual. " +
+            "In the chat, ask Claude to add one new item (\"add 0123456789012 as Jones cream soda\"): it fills it in and asks you first.",
+            ["Add barcode 062022120001 as a new item: Jones cream soda 355 ml"]),
         new("Stock counts tab",
             "For counting what's on the shelf. Scan an item, type how many you counted, press Enter. It shows if you have " +
             "more or less than eStream thinks. Then make a stock sheet, and post it to change the stock in eStream.",

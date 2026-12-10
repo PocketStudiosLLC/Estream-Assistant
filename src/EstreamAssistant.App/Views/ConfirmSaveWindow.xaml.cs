@@ -12,9 +12,13 @@ public partial class ConfirmSaveWindow : Window
     public ConfirmSaveWindow(IReadOnlyList<ChangeRow> rows, bool drivesEStream)
     {
         InitializeComponent();
-        int changes = rows.Sum(r => r.Fields.Count);
-        Lines.ItemsSource = rows.SelectMany(r => r.Fields.Select(f => $"{r.Description} — {f.Label}: {f.Now} → {f.New}"
-                + (r.ForceConfirmed ? "   (large change allowed)" : ""))
+        int changes = rows.Sum(r => r.IsNew ? 1 : r.Fields.Count);
+        int made = rows.Count(r => r.IsNew);
+        Lines.ItemsSource = rows.SelectMany(r => (r.IsNew
+                ? [$"NEW ITEM {r.Upc} — {string.Join(", ", r.Fields.Where(f => f.Field != ChangeField.Description).Select(f => $"{f.Label} {f.New}"))}"]
+                : r.Fields.Select(f => $"{r.Description} — {f.Label}: {f.Now} → {f.New}"
+                    + (r.ForceConfirmed ? "   (large change allowed)" : "")))
+            .Prepend(r.IsNew ? r.Description : null).OfType<string>()
             .Concat(r.Warnings.Select(w => "      ⚠ " + w))).ToList();
         int grouped = rows.Count(r => r.Group is not null);
         int viaBatch = rows.Count(r => r.ViaPriceBatch);
@@ -24,6 +28,7 @@ public partial class ConfirmSaveWindow : Window
                 : "Mock engine: only the sample data changes. ")
             + $"{rows.Count} item{(rows.Count == 1 ? "" : "s")}. Every value is read back afterwards to check it."
             + (grouped > 0 ? $" {grouped} of them {(grouped == 1 ? "is" : "are")} in a mix match group, so eStream also changes the other items in the group." : "")
+            + (made > 0 ? $" {made} new item{(made == 1 ? " is" : "s are")} made in eStream (stock 0: add the stock on a stock sheet after)." : "")
             + (viaBatch > 0 ? $" {viaBatch} price change{(viaBatch == 1 ? "" : "s")} go{(viaBatch == 1 ? "es" : "")} into one eStream price batch, which is then applied (no undo; eStream can take a few minutes)." : "");
     }
 

@@ -121,7 +121,7 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
         ? $"Shelf code {(i.ShelfCode.Trim().Length == 0 ? "none" : i.ShelfCode.Trim())} → {c}"
         : "";
     public bool IsLeftOut => Line.Input.Skipped && !onSheet.Yes;
-    public string StatusText => onSheet.Yes ? "On sheet" : Line.Input.Skipped ? "Left out" : Question is null
+    public string StatusText => onSheet.Yes ? "On sheet" : Line.Input.Skipped ? "Left out" : Line.WaitingForNewItem ? "New: SAVE it" : Question is null
         ? (Line.Status == ReceiptLineStatus.Inactive ? "Inactive" : "Ready")
         : Question.Kind switch
         {
@@ -132,7 +132,7 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
             QuestionKind.Units => "Units?",
             _ => "Check it",
         };
-    public StatusLevel Level => onSheet.Yes ? StatusLevel.Ok : Question is not null ? StatusLevel.Warn
+    public StatusLevel Level => onSheet.Yes ? StatusLevel.Ok : Question is not null || Line.WaitingForNewItem ? StatusLevel.Warn
         : Line.Input.Skipped || Line.Status == ReceiptLineStatus.Inactive ? StatusLevel.Unknown : StatusLevel.Ok;
     [ObservableProperty] private bool _isCurrent;
 }
@@ -167,8 +167,52 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     /// <summary>Set by the app: shows an item in the item box without a chat message (a barcode or pick that answered a row).</summary>
     public Func<string, Task>? ShowItemCard { get; set; }
 
-    /// <summary>Set by the app: the Pending changes list, for "Add ticked to changes".</summary>
-    public Core.Changes.PendingChanges? Changes { get; set; }
+    /// <summary>Set by the app: the Pending changes list, for "Add ticked to changes" and new items.</summary>
+    public Core.Changes.PendingChanges? Changes
+    {
+        get => _changes;
+        set
+        {
+            if (_changes is not null) _changes.Changed -= OnChangesChanged;
+            _changes = value;
+            if (_changes is not null) _changes.Changed += OnChangesChanged;
+        }
+    }
+    private Core.Changes.PendingChanges? _changes;
+
+    /// <summary>Set by the app: opens the New item form filled in from these hints; true = it went into Pending changes.</summary>
+    public Func<Core.Changes.NewItemHints, Task<bool>>? MakeNewItem { get; set; }
+
+    /// <summary>The barcode just scanned for a row that isn't in eStream: New item… makes it. "" = none.</summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CanNewItem))] private string _unknownBarcode = "";
+    public bool CanNewItem => UnknownBarcode.Length > 0 && MakeNewItem is not null && Question?.WantsBarcode == true;
+
+    /// <summary>The description of a new item waiting in Pending changes for this barcode (the row waits for SAVE).</summary>
+    private string? PendingNewItem(string upc)
+    {
+        var digits = Core.Upc.UpcNormalizer.Normalize(upc).TrimStart('0');
+        if (_changes is null || !long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var u)) return null;
+        return _changes.Rows.FirstOrDefault(r => r.IsNew && r.Upc == u && r.Status != Core.Changes.RowStatus.Applied)?.Description;
+    }
+
+    /// <summary>
+    /// Pending changes changed: a new item a row waits for may now be made (SAVE) or gone (removed), so those rows
+    /// are matched again.
+    /// </summary>
+    private void OnChangesChanged(object? sender, EventArgs e) => OnUi(async () =>
+    {
+        if (_session is null || _changes is null || _changes.IsRunning) return;
+        var recheck = _session.Lines.Where(l => l.Item is null && l.Input.Upc is { Length: > 0 } u
+                                                && (l.WaitingForNewItem || PendingNewItem(u) is not null)).Select(l => l.Number).ToList();
+        if (recheck.Count == 0) return;
+        try
+        {
+            foreach (var n in recheck) await _session.UpdateLineAsync(n, i => i);
+            Save();
+            RefreshOpen();
+        }
+        catch (Exception ex) { _log.Error("Matching rows again after a new item failed", ex); }
+    });
     /// <summary>Set by the app: the markup/margin for an item (Settings > Pricing: flat, or its category's target).</summary>
     public Func<Core.Models.Item, Task<Core.Pricing.DefaultRule>>? RuleFor { get; set; }
     /// <summary>Raised after rows were added to Pending changes.</summary>
@@ -321,7 +365,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     // The question being asked.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasQuestion), nameof(ShowBarcode), nameof(BarcodeLabel), nameof(ShowNumber), nameof(ShowYes), nameof(NumberLabel),
-        nameof(Candidates), nameof(HasCandidates), nameof(QuestionText), nameof(QuestionDetail), nameof(StepText), nameof(ShowAllDone))]
+        nameof(Candidates), nameof(HasCandidates), nameof(QuestionText), nameof(QuestionDetail), nameof(StepText), nameof(ShowAllDone), nameof(CanNewItem))]
     private ReceiptQuestion? _question;
 
     public bool HasQuestion => Question is not null;
@@ -391,7 +435,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         if (_open?.Id == card.Id) return;
         var record = _saved.Get(card.Id);
         if (record is null) return;
-        var session = new ReceiptSession(_lookup, _priceEndings) { Remembered = Remembered, Abbreviations = Abbreviations };
+        var session = new ReceiptSession(_lookup, _priceEndings) { Remembered = Remembered, Abbreviations = Abbreviations, PendingNewItem = PendingNewItem };
         _opening = $"Opening {record.Title}…\nMatching its {record.Lines.Count} rows to eStream items.";
         OnPropertyChanged(nameof(EmptyText));
         try
@@ -573,6 +617,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
 
         BarcodeText = "";
         NumberText = "";
+        if (question?.Line != Question?.Line) UnknownBarcode = ""; // a barcode scanned for another row
         Question = null; // re-raise even when it's the same question with new numbers
         Question = question;
         MakeStockSheetCommand.NotifyCanExecuteChanged();
@@ -622,7 +667,10 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             var found = await _lookup.LookupUpcAsync(BarcodeText.Trim());
             if (found.Item is null)
             {
-                Status = $"No item in eStream has barcode {BarcodeText.Trim()}. Add it in eStream first, then scan it again, or press Leave out.";
+                UnknownBarcode = Core.Upc.UpcNormalizer.Normalize(BarcodeText.Trim());
+                Status = MakeNewItem is null
+                    ? $"No item in eStream has barcode {BarcodeText.Trim()}. Add it in eStream first, then scan it again, or press Leave it out."
+                    : $"No item in eStream has barcode {BarcodeText.Trim()}. Press New item… to make it, scan another barcode, or press Leave it out.";
                 BarcodeText = "";
                 FocusAnswerRequested?.Invoke(this, EventArgs.Empty);
                 return;
@@ -661,6 +709,41 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         }
         // One barcode or pick answers every row with the same item.
         await ChangeAsync(q.Kind is QuestionKind.ScanBarcode or QuestionKind.PickItem ? q.Lines : [q.Line], change);
+    }
+
+    /// <summary>
+    /// New item… for the barcode just scanned: the form is filled in from this row (name, cost, Costco's item number as
+    /// the shelf code). Once it's in Pending changes the row (and the rows with the same item) waits for SAVE.
+    /// </summary>
+    [RelayCommand]
+    private async Task NewItem()
+    {
+        if (_session is null || _open is null || MakeNewItem is null || Question is not { WantsBarcode: true } q || UnknownBarcode.Length == 0) return;
+        var line = _session.Lines.FirstOrDefault(l => l.Number == q.Line);
+        var input = line?.Input;
+        var code = input?.Code?.Trim();
+        var barcode = UnknownBarcode;
+        var hints = new Core.Changes.NewItemHints
+        {
+            Upc = barcode,
+            Name = input?.Text ?? "",
+            CasePrice = input?.CasePrice,
+            UnitPrice = input?.CasePrice is null ? input?.UnitPrice : null,
+            // Costco's item number is the store's shelf code; a printed code that's the barcode itself isn't one.
+            ShelfCode = ReceiptSession.PrintsShelfCodes(_session.Store) && code is { Length: > 0 }
+                        && code.TrimStart('0') != barcode.TrimStart('0') ? code : null,
+            Reason = $"New, from {_open.Title}",
+        };
+        if (!await MakeNewItem(hints)) return;
+        UnknownBarcode = "";
+        Status = "";
+        // Every row with the same item (one question can cover several) waits for this new item.
+        await ChangeAsync(q.Kind is QuestionKind.ScanBarcode or QuestionKind.PickItem ? q.Lines : [q.Line], i => i with
+        {
+            Upc = barcode,
+            Readable = true,
+            Text = i.Text.Trim().Length > 0 ? i.Text : hints.Name,
+        });
     }
 
     [RelayCommand]

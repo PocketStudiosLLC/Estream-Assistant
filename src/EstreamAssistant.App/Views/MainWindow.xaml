@@ -508,6 +508,9 @@
                                         <Button Content="OK" Command="{Binding AnswerCommand}" Style="{StaticResource PrimaryButton}" MinWidth="70" Margin="0,0,8,6" />
                                         <Button Content="Yes, it's right" Command="{Binding YesCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6"
                                                 Visibility="{Binding ShowYes, Converter={StaticResource Visible}}" />
+                                        <Button Content="New item…" Command="{Binding NewItemCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,6" Padding="10,2"
+                                                Visibility="{Binding CanNewItem, Converter={StaticResource Visible}}"
+                                                ToolTip="Make the scanned barcode a new item in eStream, filled in from this row. It goes in Pending changes; SAVE makes it." />
                                         <Button Content="Leave it out" Command="{Binding LeaveOutCommand}" Margin="0,0,8,6" Padding="10,2"
                                                 ToolTip="This row won't go on the stock sheet (not delivered, or not stocked)" />
                                     </WrapPanel>
@@ -567,6 +570,13 @@
                                     </DockPanel>
                                     <TextBlock Text="Scan a barcode to see its cost, price, UPC and stock." Foreground="{StaticResource Muted}" FontSize="15" TextWrapping="Wrap"
                                                Visibility="{Binding CurrentItem, Converter={StaticResource Hidden}}" />
+                                    <!-- A scanned barcode that isn't in eStream: make it a new item -->
+                                    <DockPanel Margin="0,8,0,0" Visibility="{Binding HasUnknownBarcode, Converter={StaticResource Visible}}">
+                                        <Button DockPanel.Dock="Right" Content="New item…" Command="{Binding NewItemForUnknownCommand}" Style="{StaticResource PrimaryButton}"
+                                                ToolTip="Make this barcode a new item in eStream. It goes in Pending changes; SAVE makes it." />
+                                        <TextBlock Text="{Binding UnknownBarcode, StringFormat=Not in eStream: {0}}" FontSize="17" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Warning}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    </DockPanel>
                                     <StackPanel DataContext="{Binding CurrentItem}"
                                                 Visibility="{Binding DataContext.CurrentItem, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Visible}}">
                                         <StackPanel Orientation="Horizontal">
@@ -724,7 +734,7 @@
                                 <TextBlock Text="{Binding DryRunSummary}" TextWrapping="Wrap" FontSize="13" />
                             </DockPanel>
                             <Grid Margin="0,6,0,0">
-                                <TextBlock Text="No changes yet. Press Change… above, tick receipt rows and press Add ticked to changes, or ask Claude."
+                                <TextBlock Text="No changes yet. Press Change… above, scan a new barcode and press New item…, tick receipt rows and press Add ticked to changes, or ask Claude."
                                            Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="13"
                                            Visibility="{Binding HasPending, Converter={StaticResource Hidden}}" />
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding HasPending, Converter={StaticResource Visible}}">
