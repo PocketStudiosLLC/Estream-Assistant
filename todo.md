@@ -3,6 +3,16 @@
 Everything below is built but hasn't been tried for real yet. Most of it needs the store PC.
 The old store-PC test plans (docs/test2-5.txt) were removed in v0.1.12; their results are below.
 
+## v2.2.0: new items + 12-digit stock sheet fix (store PC: docs/store-pc-new-items.txt)
+- [ ] Part 1: 12-digit fix in New-EsStockSheet.ps1 (docs/store-pc-fix-12-digit.txt). Sheets 10770-10774 (Dec 2 and 9)
+      still lost every 12-digit barcode (Jones sodas, spinach dip, spring mix).
+- [ ] Part 2: New-EsItem.ps1 written; Set-EsItem.ps1 gets -PacksPerCase/-UnitsPerPack.
+- [ ] Part 3: TEST item C 2999990000030 dry run + save, values and taxes read back.
+- [ ] Part 4: TEST item D 499999000014 (12 digits) made from the Building tab, then a 12-digit stock sheet (deleted).
+- [ ] Part 5: TEST item E 2999990000047 made from the chat (No first, then Yes).
+- [ ] Taxes follow the category's department (owner's rule): eStream by itself, or the script sets them? (handoff6-report.txt)
+- [ ] Vendor test 2b from handoff5.txt (re-add vendor 164 to TEST item A).
+
 ## With a real API key
 - [ ] Settings → Test connection works.
 - [ ] A chat question gets an answer, and the second message shows cache reads in the app log (not 0).
