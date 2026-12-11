@@ -40,10 +40,11 @@ public sealed partial class ItemCardViewModel : ObservableObject
             var unitPrice = item.Price / item.For;
             var gm = Core.Pricing.PricingCalculator.GrossMarginPct(unitPrice, item.SellCost);
             GmText = item.SellCost > unitPrice ? "below cost" : $"{gm:0.0}%";
+            // On its own line under the boxes: in the GM% box it made the item box very tall (hand-off 8 screenshot).
             if (Math.Abs(gm - item.GmPct) >= 1m)
-                GmText += item.UnitsPerPack > 1
-                    ? $"  (eStream shows {item.GmPct:0.0}%: it uses the case cost ÷ packs only)"
-                    : $"  (eStream shows {item.GmPct:0.0}%)";
+                GmNote = item.UnitsPerPack > 1
+                    ? $"eStream shows GM {item.GmPct:0.0}%: it uses the case cost ÷ packs only."
+                    : $"eStream shows GM {item.GmPct:0.0}%.";
         }
         OnHandText = Num(item.OnHand);
         MinMaxText = $"{Num(item.Min)} / {Num(item.Max)}";
@@ -73,6 +74,8 @@ public sealed partial class ItemCardViewModel : ObservableObject
     public string PackText { get; }
     public string UnitCostText { get; }
     public string GmText { get; } = "";
+    /// <summary>When eStream's own GM% differs (it ignores units per pack): shown under the item's boxes.</summary>
+    public string GmNote { get; } = "";
     public string OnHandText { get; }
     public string MinMaxText { get; }
     public string SoldText { get; }

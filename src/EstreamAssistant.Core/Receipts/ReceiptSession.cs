@@ -52,6 +52,15 @@ public sealed record ReceiptLineInput
     public decimal? ListedWas { get; init; }
 
     public bool HasPosition => Picture > 0 && Top >= 0 && Bottom > Top && Bottom <= 100;
+
+    /// <summary>
+    /// The row as it was before the owner's first answer (scan, pick, units, Yes). "Ask again" puts it back
+    /// (hand-off 8: a row answered by a scan couldn't be undone). Saved with the receipt, so it survives a restart.
+    /// </summary>
+    public ReceiptLineInput? Before { get; init; }
+
+    /// <summary>The owner answered something on this row that "Ask again" can undo.</summary>
+    public bool HasAnswers => Before is { } b && b != this with { Before = null };
 }
 
 /// <summary>How to work out a proposed price from the new unit cost.</summary>
@@ -242,7 +251,21 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         ReceiptLine? old;
         lock (_gate) old = _lines.GetValueOrDefault(lineNumber);
         if (old is null) return null;
-        var lines = await SetLinesAsync("", [change(old.Input) with { Line = lineNumber }], ct).ConfigureAwait(false);
+        // Keep the row as first read (once), so "Ask again" can undo every answer since.
+        var before = old.Input.Before ?? old.Input with { Before = null };
+        var lines = await SetLinesAsync("", [change(old.Input) with { Line = lineNumber, Before = before }], ct).ConfigureAwait(false);
+        return lines.FirstOrDefault();
+    }
+
+    /// <summary>"Ask again": the row goes back to how it was read, before the owner's answers. Null when there's nothing to undo.</summary>
+    public async Task<ReceiptLine?> UndoAnswersAsync(int lineNumber, CancellationToken ct = default)
+    {
+        ReceiptLine? old;
+        lock (_gate) old = _lines.GetValueOrDefault(lineNumber);
+        if (old is null || !old.Input.HasAnswers || old.Input.Before is not { } b) return null;
+        // Where it is on the picture stays as it is now (the pictures may have been renumbered since).
+        var input = b with { Line = lineNumber, Before = null, Picture = old.Input.Picture, Top = old.Input.Top, Bottom = old.Input.Bottom };
+        var lines = await SetLinesAsync("", [input], ct).ConfigureAwait(false);
         return lines.FirstOrDefault();
     }
 

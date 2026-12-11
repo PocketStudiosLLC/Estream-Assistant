@@ -451,6 +451,23 @@ public sealed partial class SqlItemRepository : IItemRepository
         return list.Where(s => includeClosed || !s.Closed).OrderBy(s => s.Closed).ThenByDescending(s => s.Id).ToList();
     }
 
+    public async Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        var found = new HashSet<int>();
+        var list = ids.Distinct().Take(500).ToList();
+        if (list.Count == 0) return found;
+        await EnsureStockSheetTablesAsync(ct).ConfigureAwait(false);
+        // Hand-off 8: the full list (with line counts) took ~30 s, so a deleted sheet showed late. This only looks up the ids.
+        var sql = "SELECT s.StockSheetID Id FROM StockSheets s WHERE s.StockSheetID IN ("
+                  + string.Join(",", list.Select((_, i) => "@p" + i.ToString(CultureInfo.InvariantCulture))) + ")";
+        await QueryAsync(sql, cmd =>
+        {
+            for (int i = 0; i < list.Count; i++)
+                cmd.Parameters.Add(new SqlParameter("@p" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.Int) { Value = list[i] });
+        }, r => found.Add((int)Dec(r, "Id")), ct).ConfigureAwait(false);
+        return found;
+    }
+
     public async Task<IReadOnlyList<StockSheetLine>> GetStockSheetLinesAsync(int sheetId, CancellationToken ct = default)
     {
         await EnsureStockSheetTablesAsync(ct).ConfigureAwait(false);
@@ -652,12 +669,18 @@ public sealed partial class SqlItemRepository : IItemRepository
         return list;
     }
 
+    /// <summary>Categories hardly ever change: read them once every few minutes (hand-off 8: the New item form was slow to open).</summary>
+    private (IReadOnlyList<CategoryInfo> List, DateTime At)? _categories;
+    private static readonly TimeSpan CategoriesFor = TimeSpan.FromMinutes(10);
+
     public async Task<IReadOnlyList<CategoryInfo>> GetCategoriesAsync(CancellationToken ct = default)
     {
+        if (_categories is { } c && DateTime.UtcNow - c.At < CategoriesFor) return c.List;
         await EnsureFeatureAsync(DbFeature.StoreReports, ct).ConfigureAwait(false);
         var list = new List<CategoryInfo>();
         await QueryAsync(CategoriesSql, null, r => list.Add(new CategoryInfo(
             (int)Dec(r, "CategoryID"), Str(r, "Name"), (int)Dec(r, "DeptNumber"), Str(r, "DeptName"), Dec(r, "TargetGP"))), ct).ConfigureAwait(false);
+        _categories = (list, DateTime.UtcNow);
         return list;
     }
 

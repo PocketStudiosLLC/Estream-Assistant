@@ -90,6 +90,17 @@ public class PendingReceiptsTests : IDisposable
         Assert.Contains("adds 1 unit", q[3].Text);
         Assert.Contains("line total", q[3].Detail);
 
+        // The card (owner's layout): the item name, then • cost change • the question, units in the box.
+        // No receipt row bullet: the row is highlighted on the receipt and in the rows below.
+        Assert.Equal("Qwzx Widget 220g", q[0].Heading);
+        Assert.StartsWith("Scan its barcode", Assert.Single(q[0].Bullets));
+        Assert.DoesNotContain(q.SelectMany(x => x.Bullets), b => b.StartsWith("Receipt row", StringComparison.Ordinal));
+        var popcornCard = q[3];
+        Assert.Equal(popcornCard.Heading, s.Lines.Single(l => l.Number == 7).Item!.Description.Trim());
+        Assert.Equal("This item adds 1 unit?", popcornCard.Bullets[^1]);
+        Assert.Equal(1, popcornCard.Suggested);
+        Assert.Null(q[2].Suggested);
+
         // Answers: scan, read the row, type the quantity, correct the units.
         await s.UpdateLineAsync(4, i => i with { Upc = "060410079591" });
         await s.UpdateLineAsync(5, i => i with { Upc = "67000000409", Qty = 2, Readable = true });
@@ -376,6 +387,39 @@ public class PendingReceiptsTests : IDisposable
         Assert.Empty(kept.Pending);
         Assert.Single(kept.All);
         Assert.NotEmpty(kept.Search("lays", 10));
+    }
+
+    [Fact]
+    public async Task Ask_again_undoes_a_scanned_answer_even_after_a_restart()
+    {
+        // Hand-off 8: row 5 answered by scanning TEST A couldn't be undone.
+        var (s, _) = Make();
+        await s.SetLinesAsync("Superstore", [L(5, "BSTN CRM DNT 4P", "999000111222", 1, 6m, picture: 1, top: 20, bottom: 24)]);
+        Assert.False(s.Lines[0].Input.HasAnswers);
+        Assert.Null(await s.UndoAnswersAsync(5)); // nothing to undo yet
+
+        await s.UpdateLineAsync(5, i => i with { Upc = "060410079591" });
+        await s.UpdateLineAsync(5, i => i with { Units = 4, Confirmed = true });
+        Assert.True(s.Lines[0].Input.HasAnswers);
+        Assert.Null(s.Lines[0].Input.Before!.Before); // the first read is kept once, not nested
+
+        // Saved and opened again after a restart: still undoable.
+        var store = new SavedReceipts(Path.Combine(_dir.Path, "saved-undo"));
+        var saved = store.SaveForLater(s.Source, s.Lines, s.LinesOnStockSheets, [], _ => null, DateTime.Now);
+        var r = Assert.Single(new SavedReceipts(Path.Combine(_dir.Path, "saved-undo")).Pending);
+        var (s2, _) = Make();
+        await s2.RestoreAsync(r.Source, r.Lines.Select(l => l.Input).ToList(), r.OnSheet);
+        Assert.True(s2.Lines[0].Input.HasAnswers);
+
+        var back = await s2.UndoAnswersAsync(5);
+        Assert.NotNull(back);
+        Assert.Null(back.Input.Upc);
+        Assert.Null(back.Input.Units);
+        Assert.False(back.Input.Confirmed);
+        Assert.Null(back.Input.Before);
+        Assert.False(back.Input.HasAnswers);
+        Assert.Equal("BSTN CRM DNT 4P", back.Input.Text);
+        Assert.Equal(QuestionKind.ScanBarcode, Assert.Single(ReceiptQuestions.For(s2.Lines, s2.LinesOnStockSheets)).Kind);
     }
 
     [Fact]

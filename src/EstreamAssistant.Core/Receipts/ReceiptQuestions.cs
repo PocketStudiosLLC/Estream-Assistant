@@ -27,6 +27,12 @@ public sealed record ReceiptQuestion(int Line, QuestionKind Kind, string Text, s
     /// <summary>Every row this question answers.</summary>
     public IEnumerable<int> Lines => Also.Prepend(Line);
     public bool Covers(int line) => line == Line || Also.Contains(line);
+    /// <summary>The card on the Building tab: the item's name (or the printed text when there's no item yet)...</summary>
+    public string Heading { get; init; } = "";
+    /// <summary>...then short points: the cost change and what to do.</summary>
+    public IReadOnlyList<string> Bullets { get; init; } = [];
+    /// <summary>The number the answer box starts with (Confirm: the units the app worked out). OK keeps it.</summary>
+    public decimal? Suggested { get; init; }
     /// <summary>The answer box takes a barcode (scan or type).</summary>
     public bool WantsBarcode => Kind is QuestionKind.ScanBarcode or QuestionKind.PickItem or QuestionKind.ReadLine;
     /// <summary>The answer box takes a number (quantity or units).</summary>
@@ -67,10 +73,47 @@ public static class ReceiptQuestions
                     covered.UnionWith(also);
                 }
             }
-            result.Add(q);
+            result.Add(WithCard(q, l));
         }
         return result;
     }
+
+    /// <summary>
+    /// The owner's layout (hand-off 8): the item name, then • cost change • what to do, e.g.
+    /// "This item adds 12 units?" with 12 already in the box.
+    /// </summary>
+    public static ReceiptQuestion WithCard(ReceiptQuestion q, ReceiptLine l)
+    {
+        var printed = l.Input.Text.Trim();
+        var heading = l.Item?.Description.Trim() is { Length: > 0 } d ? d : printed.Length > 0 ? printed : $"Row {l.Number}";
+        // No receipt row bullet: the row is already highlighted on the receipt and in the stock sheet rows below.
+        var bullets = new List<string>();
+
+        if (l.Item is { } item && l.NewCaseCost is decimal now && l.CostChangePct is decimal pct)
+            bullets.Add(pct == 0
+                ? $"Cost the same as eStream ({M(now)} a case)"
+                : $"Cost changes by {(pct > 0 ? "+" : "")}{pct:0.#}% ({M(item.CaseCost)} → {M(now)} a case)");
+
+        bullets.Add(q.Kind switch
+        {
+            QuestionKind.Confirm when l.ReceivedUnits is decimal u => $"This item adds {N(u)} unit{(u == 1 ? "" : "s")}?",
+            QuestionKind.Units => "How many units came in?",
+            QuestionKind.Quantity when l.Input.SharedQty is { } shared => $"How many came in? The receipt has {N(shared)} for this row and the rows next to it.",
+            QuestionKind.Quantity => "How many came in? Type the quantity on the receipt.",
+            QuestionKind.ScanBarcode => "Scan its barcode. Not in eStream yet? Scan it, then press New item…",
+            QuestionKind.PickItem => "Pick it below, or scan its barcode.",
+            QuestionKind.ReadLine => "Read it on the receipt: scan its barcode and type how many came in.",
+            _ => q.Text,
+        });
+        return q with
+        {
+            Heading = heading,
+            Bullets = bullets,
+            Suggested = q.Kind == QuestionKind.Confirm ? l.ReceivedUnits : null,
+        };
+    }
+
+    private static string M(decimal v) => v.ToString("C2", CultureInfo.GetCultureInfo("en-CA"));
 
     /// <summary>What makes two rows the same item: the printed code, else the printed name.</summary>
     private static string? SameItemKey(ReceiptLine l) => SameItemKey(l.Input);

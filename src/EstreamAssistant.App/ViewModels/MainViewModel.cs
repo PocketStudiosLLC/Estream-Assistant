@@ -104,34 +104,44 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsWorking) { Add(FeedKind.App, "Wait for the dry run or save to finish first."); return false; }
         NewItemDraft draft;
         IReadOnlyList<CategoryInfo> categories;
-        if (existing is null && hints.Upc.Trim().Length > 0)
+        // Hand-off 8: the form was very slow to open. Show it's working, and log where the time goes.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        long checkedMs = 0;
+        IsBusy = true;
+        try
         {
-            // Already made (e.g. saved a moment ago): show it instead of a form that can only be refused.
-            Item? item = null;
-            try { item = (await _lookup.LookupUpcAsync(hints.Upc.Trim())).Item; }
-            catch (Exception ex) { _log.Error($"UPC lookup failed for {hints.Upc}", ex); }
-            if (item is not null)
+            if (existing is null && hints.Upc.Trim().Length > 0)
             {
-                Add(FeedKind.App, $"{hints.Upc.Trim()} is already in eStream: {item.Description.Trim()}. Use Change… on the item box instead.");
-                await ShowItemCardAsync(hints.Upc.Trim());
+                // Already made (e.g. saved a moment ago): show it instead of a form that can only be refused.
+                Item? item = null;
+                try { item = (await _lookup.LookupUpcAsync(hints.Upc.Trim())).Item; }
+                catch (Exception ex) { _log.Error($"UPC lookup failed for {hints.Upc}", ex); }
+                checkedMs = clock.ElapsedMilliseconds;
+                if (item is not null)
+                {
+                    Add(FeedKind.App, $"{hints.Upc.Trim()} is already in eStream: {item.Description.Trim()}. Use Change… on the item box instead.");
+                    await ShowItemCardAsync(hints.Upc.Trim());
+                    return false;
+                }
+            }
+            try
+            {
+                categories = await _lookup.Repository.GetCategoriesAsync();
+                draft = existing?.NewItem is not null
+                    ? new NewItemDraft(existing, categories.FirstOrDefault(c => c.Id == existing.NewItem.CategoryId), [], [])
+                    : await Drafter.DraftAsync(hints);
+            }
+            catch (Exception ex)
+            {
+                _log.Error("Filling in a new item failed", ex);
+                Add(FeedKind.Error, "Couldn't read the categories from eStream. Check the database light at the top right, then try again.");
                 return false;
             }
         }
-        try
-        {
-            categories = await _lookup.Repository.GetCategoriesAsync();
-            draft = existing?.NewItem is not null
-                ? new NewItemDraft(existing, categories.FirstOrDefault(c => c.Id == existing.NewItem.CategoryId), [], [])
-                : await Drafter.DraftAsync(hints);
-        }
-        catch (Exception ex)
-        {
-            _log.Error("Filling in a new item failed", ex);
-            Add(FeedKind.Error, "Couldn't read the categories from eStream. Check the database light at the top right, then try again.");
-            return false;
-        }
+        finally { IsBusy = false; }
         var vm = new NewItemViewModel(draft, categories, _codes, RuleForCategory, _settings.PriceEndings,
             async req => (await _pending.StageAsync([req]))[0]);
+        _log.Info($"New item form for {hints.Upc.Trim()}: ready in {clock.ElapsedMilliseconds} ms (eStream check {checkedMs} ms, {categories.Count} categories)");
         if (!ShowNewItem(vm)) return false;
         var name = vm.Description.Trim().ToUpperInvariant();
         Add(FeedKind.App, $"New item {name} ({vm.Barcode}) is in Pending changes. Press SAVE to make it in eStream.");
@@ -245,9 +255,9 @@ public sealed partial class MainViewModel : ObservableObject
         if (_pending.Executor.DrivesEStream && r.Applied > 0)
             after += $" The registers get the changes from eStream Server within about {_settings.RegisterUpdateMinutes} minutes.";
         int newLabels = (_pending.Labels?.Count ?? 0) - labelsBefore;
-        if (_pending.Labels is { Count: > 0 } lq)
-            after += $" {lq.Count} shelf label{(lq.Count == 1 ? "" : "s")} to print (Reports > Shelf labels to print)"
-                     + (newLabels > 0 ? $", {newLabels} new." : ".");
+        // Only when this SAVE added labels (hand-off 8: every NOT SAVED line said "3 shelf labels to print", the old queue).
+        if (newLabels > 0 && _pending.Labels is { Count: > 0 } lq)
+            after += $" {lq.Count} shelf label{(lq.Count == 1 ? "" : "s")} to print (Reports > Shelf labels to print), {newLabels} new.";
         var headline = SaveHeadline.After(r, _pending.Rows);
         Add(r.Ok ? FeedKind.App : FeedKind.Error, headline.Title + ". " + after, issueDetails: ProblemRows(_pending.Rows));
         // Every SAVE ends with its own window, saved or not: the owner can't tell from the list alone (hand-off 6).
@@ -441,6 +451,11 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task StageEdit()
     {
         if (Edit is null) return;
+        // Hand-off 8: Min 1 was sent when the owner says they typed 2. Log exactly what the boxes held.
+        var it = Edit.Item;
+        _log.Info($"Item card Add to changes for {it.Upc}: boxes Price '{Edit.Price}' For '{Edit.For}' Case cost '{Edit.CaseCost}' " +
+                  $"On hand '{Edit.OnHand}' Min '{Edit.Min}' Max '{Edit.Max}' (eStream now: Min {it.Min:0.##}, Max {it.Max:0.##})" +
+                  (Edit.EditsPending ? ", replacing its pending row" : ""));
         var (req, error) = Edit.ToRequest();
         if (req is null) { Edit.Message = error ?? ""; return; }
         // Editing an item that's already pending replaces its row (a field set back to Now drops out).
@@ -450,6 +465,11 @@ public sealed partial class MainViewModel : ObservableObject
         {
             Add(FeedKind.App, $"Added to pending changes: {outcome.Description}\n{outcome.ChangesText}");
             _chat.AddContextNote($"[owner staged on the item card] {outcome.Description}: {outcome.ChangesText}");
+            // Hand-off 8: with only a line in the feed the owner wasn't sure it worked, and pressed SAVE to find out.
+            ShowResult?.Invoke("Added to Pending changes",
+                $"ADDED to Pending changes: {outcome.Description}\n{outcome.ChangesText}\n\nIt is NOT changed in eStream yet. " +
+                "Check it in Pending changes, then press SAVE when you're ready.",
+                StatusLevel.Ok);
             Edit = null;
         }
         else

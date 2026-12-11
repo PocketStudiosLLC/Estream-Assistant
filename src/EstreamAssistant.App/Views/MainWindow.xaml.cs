@@ -348,6 +348,26 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// The colour key above the receipt shows only when all of it fits beside the view buttons and the zoom; at half a
+    /// screen it was squeezed and cut off (owner), so it hides instead.
+    /// </summary>
+    private void ReceiptHeader_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        // Measured piece by piece: a collapsed panel measures as 0 wide, so it would never come back.
+        var needed = ColorLegend.Margin.Left;
+        foreach (UIElement child in ColorLegend.Children)
+        {
+            child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            needed += child.DesiredSize.Width;
+        }
+        var zoom = ReceiptZoom.Visibility == Visibility.Visible ? ReceiptZoom.ActualWidth : 0;
+        var free = ReceiptHeader.ActualWidth - ReceiptViews.ActualWidth - zoom - 8;
+        var show = needed > 0 && free >= needed;
+        var want = show ? Visibility.Visible : Visibility.Collapsed;
+        if (ColorLegend.Visibility != want) ColorLegend.Visibility = want;
+    }
+
     /// <summary>The Building tab's answer box takes the focus when its question wants a barcode or a number.</summary>
     private void FocusPendingAnswer() => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
     {

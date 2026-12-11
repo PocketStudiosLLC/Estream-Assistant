@@ -1,5 +1,5 @@
-eStream Assistant - store PC hand-off 8: check v2.2.2 (hand-off 7 fixes) + close the screen after New-EsStockSheet
-==================================================================================================================
+eStream Assistant - store PC hand-off 9: check v2.2.3 (hand-off 8 fixes) + the "Timed out waiting for item editor" fix
+=====================================================================================================================
 Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
 Do the steps IN ORDER. Every step that changes eStream needs the owner's yes first. Practise ONLY on the TEST records
 (eStream-map.md, "TEST records": vendor 164, items A-G). Never post a TEST stock sheet: make it, check it, then the
@@ -7,58 +7,77 @@ owner DELETES it in eStream. Owner sheets 10749, 10750, 10754 and price batches 
 Deactivate prompt: always No.
 
 WHAT THE OWNER DOES
-1. Copy this file and eStreamAssistant-Setup-2.2.2.exe into the hand-off folder. Install 2.2.2 (title bar says 2.2.2).
+1. Copy this file and eStreamAssistant-Setup-2.2.3.exe into the hand-off folder. Install 2.2.3 (title bar says 2.2.3).
 2. Start Claude Code in C:\eStreamAutomation and say:
    "Read store-pc-todo.txt and do it step by step. Ask me before anything that changes eStream."
 3. Say yes only when Claude names TEST item A-G or the test stock sheet it just made.
-4. Bring handoff8-report.txt back to the dev PC.
+4. Bring handoff9-report.txt back to the dev PC.
 
 STEP 0 - read-only checks (nothing changes)
-a. Get-EsItem.ps1 for TEST A-G: active/inactive, price, shelf code, on hand, Min/Max. A's Min must still be 2.
+a. Get-EsItem.ps1 for TEST A-G: active/inactive, price, shelf code, on hand, Min/Max. A's Min must be 2.
 b. Line count of owner sheet 10749 (0 last time). Report only.
 
-STEP 1 - store script fix: New-EsStockSheet.ps1 closes the Stock Sheet screen it opened (backup .bak-closesheet)
-   Hand-off 7 found New-EsStockSheet.ps1 leaves Stock Sheet Maintenance open after making a sheet. Do the same as
-   Publish-EsStockSheet.ps1's Close-SheetScreen: set $script:openedScreen only when this script opened the screen;
-   close it with Exit after success AND in the trap; never answer a prompt; messages before the RESULT line so
-   RESULT stays last. Never close a screen the script didn't open.
-   Test in step 4a (the app runs it).
+STEP 1 - store script fix: Set-EsItem.ps1 "Timed out waiting for item editor" (backup .bak-editor2)
+   Hand-off 8: 4 saves failed with this, even after the 40 s wait. The quick view's "Edit Item" took ~7.7 s to open the
+   editor after a real click; Invoke-EsButton (PostMessage BM_CLICK) sometimes never opens it.
+a. Log the time from the first click to the editor appearing, e.g. "Editor opened after 7.9 s (2 clicks)", before
+   RESULT. Report the times you see in all the runs below.
+b. Before each re-click, check the quick view is still there. If it closed (it vanished once in hand-off 8), open it
+   again the same way the script first did, then click Edit Item.
+c. After BM_CLICK hasn't opened the editor in 12 s, click "Edit Item" with a REAL mouse click instead (UIA
+   ClickablePoint/BoundingRectangle centre, SetForegroundWindow on eStream, SetCursorPos + mouse_event down/up).
+   Only ever click that button. If the eStreamUI module already has a real-click helper, use it.
+d. Fail fast with a clear message if eStream's Stock Sheet Maintenance screen is open when the script starts:
+   "PROBLEM: the Stock Sheet screen is open in eStream. Close it, then press SAVE again." Don't close it yourself (the
+   script didn't open it). Hand-off 8: the 08:10 timeout happened with that screen open.
+e. Test with Set-EsItem.ps1 -DryRun on TEST A three times. Each should open the editor, exit without saving, and
+   report the time.
 
-STEP 2 - New item form (nothing saved)
-a. Building tab scan box: type a barcode that isn't in eStream, e.g. 2999990000078 -> "Not in eStream" -> New item...
-b. Category box: type CHIPS letter by letter. PASS = the box shows "CHIPS" (last time the first letter was lost:
-   "hips"), and the list narrows to Chips.
-c. Leave Case cost empty or 0 and press Add to changes. PASS = the form says to type the case cost and stays open.
-   Then press Cancel. Nothing goes in Pending changes.
-d. Type TEST G 2999990000061 in the scan box -> it shows the item (not "Not in eStream").
+STEP 2 - Building tab: Change… and the new "Added to Pending changes" window (owner's yes for the SAVE; TEST A only)
+a. Scan TEST A 2999990000011 in the top box -> Change… -> Min 3 -> Add to changes.
+   PASS = a window "Added to Pending changes" says "Min 2 → 3" and "NOT changed in eStream yet".
+   (Hand-off 8: there was only a line in the feed, so the owner pressed SAVE to find out.)
+b. The app log has "Item card Add to changes for 2999990000011: boxes ... Min '3' ...". Copy that line to the report.
+c. SAVE -> confirm. PASS = "SAVED" window; DB Min 3. Report the editor time from step 1a.
+d. Change… -> Min 2 -> Add to changes. PASS = the window says "Min 3 → 2" (hand-off 8 sent Min 1: if it says
+   anything but 2, STOP, don't save, copy the "boxes ..." log line and take a screenshot of the form).
+   SAVE -> confirm. DB Min 2 at the end.
+e. NOT SAVED windows: they no longer end with "3 shelf labels to print" unless that SAVE added labels. Report.
 
-STEP 3 - scanning on the Building tab with a receipt open (nothing saved)
-   Open any receipt on the Building tab that has a "scan the barcode" question (or the Superstore Nov 17 receipt).
-a. Click in the TOP scan box and scan (or paste + Enter) TEST A 2999990000011. PASS = TEST A shows in the item box on
-   the right; the receipt's question is NOT answered.
-b. Click in the receipt's own barcode box and scan TEST A. PASS = the item box shows TEST A. If the row was answered,
-   press Back / change the row back, or Leave it out, so nothing is kept. (Report what happened.)
-c. Item box shows TEST A -> Change... -> Min 3 -> Add to changes. PASS = "Added to pending changes" for TEST A (last
-   time it said "Already in eStream: ZZ TEST ITEM G"). Remove the row from Pending changes (don't save).
+STEP 3 - Building tab receipts: Undo / Ask again (nothing saved in eStream)
+a. Open the Superstore Nov 17 receipt. Row 5 ("BSTN CRM DNT 4P") was linked to TEST A in hand-off 8. In the STOCK SHEET
+   ROWS list, row 5 has an "Ask again" button. Press it. PASS = row 5 shows its question again ("Scan its barcode")
+   and is no longer TEST A. This is the clean-up from hand-off 8.
+b. On a row that asks for a barcode, scan TEST A in the question's barcode box, then answer the units.
+   PASS = "↶ Undo" appears on the question card (top right). Press it. PASS = the row asks again, nothing on it kept.
+c. Close and reopen the app, open the receipt, answer a row with TEST A again, restart the app again: the row's
+   "Ask again" button is still there and still works. Leave the row unanswered at the end.
+d. Question card layout: item name on top, then • bullets (cost change by %, "This item adds X units?" with the units
+   box already filled in). There's no "Receipt row" bullet and no "Yes, it's right" button: OK accepts the filled-in
+   units. Report anything that reads wrong.
+e. Half screen: the colour key (Not found / Can't read a number / Other) above the receipt disappears when it doesn't
+   fit and comes back when the window is wider. Export CSV / Make stock sheet stay short and the boxes on the right fit.
 
-STEP 4 - stock sheet windows + Delete... (never post)
-a. Stock counts tab: scan 2999990000061, count 1 -> Make stock sheet... -> confirm. PASS = a window "Stock sheet N MADE"
-   comes up in front of eStream, AND (step 1) the Stock Sheet screen is closed afterwards.
-b. Press Post... on it, then CANCEL in the confirm window. PASS = the app log has "Post sheet N: confirm window shown",
-   with the ZZ TEST warning text, and "CANCELLED by the owner".
-c. Owner DELETES the sheet in eStream. Back in the app, switch to another tab and back to Stock counts.
-   PASS = the sheet says "deleted in eStream" and has a Delete... button beside Post.
-d. Press Delete... -> confirm. PASS = the sheet leaves the list. Nothing in eStream changes (check the DB).
+STEP 4 - New item form (nothing saved)
+a. Building tab scan box: 2999990000078 -> "Not in eStream" -> New item…. Time how long the form takes to open, the
+   first time and the second time (Cancel, then New item… again). The app log has "New item form for ...: ready in N ms
+   (eStream check N ms, N categories)". Copy both lines. The second should be quicker (categories are kept 10 min).
+b. Fill in only the category and press Add to changes. PASS = one message listing everything missing, e.g.
+   "Missing: Description, Case cost, Price." (hand-off 8 needed 3 tries, one box at a time). Cancel.
 
-STEP 5 - Building tab SAVE window (owner's yes; changes TEST A only)
-   TEST A 2999990000011: Change... -> Min 3 -> Add to changes -> SAVE. PASS = a window "SAVED: 1 change in eStream" in
-   front of eStream. Then do the same to set Min back to 2 (another SAVED window). DB: Min 2 at the end.
+STEP 5 - stock sheet deleted in eStream shows at once (never post)
+a. Stock counts tab: scan 2999990000061, count 1 -> Make stock sheet… -> confirm. PASS = "Stock sheet N MADE" window.
+b. Owner DELETES the sheet in eStream. In the app, switch to another tab and straight back to Stock counts.
+   PASS = "deleted in eStream" and Delete… show within a few seconds (hand-off 8: ~30 s; the check is now a quick query).
+   Report how long it took.
+c. Delete… -> confirm. PASS = the sheet leaves the list. Nothing in eStream changes.
 
 STILL OPEN (report if seen, don't force)
-- The .NET "Cannot find column BarCode" box: did the script handle it?
+- The .NET "Cannot find column BarCode" box.
 - Close-SheetScreen after a failure once the screen was open.
 
-REPORT BACK: handoff8-report.txt in the hand-off folder
-- Step 0 findings; step 1's change (old/new lines) and backup name.
-- Steps 2-5: PASS/FAIL with the app's messages and RESULT lines; the test sheet number and that it was deleted.
+REPORT BACK: handoff9-report.txt in the hand-off folder
+- Step 0 findings; step 1's change (old/new lines), backup name and the editor times.
+- Steps 2-5: PASS/FAIL with the app's messages, the log lines asked for, RESULT lines, the test sheet number and
+  that it was deleted.
 - Anything that looked wrong (screenshots welcome), and issues.txt for the day.

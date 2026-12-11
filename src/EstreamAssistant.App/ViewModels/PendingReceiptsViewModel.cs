@@ -121,6 +121,8 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
         ? $"Shelf code {(i.ShelfCode.Trim().Length == 0 ? "none" : i.ShelfCode.Trim())} → {c}"
         : "";
     public bool IsLeftOut => Line.Input.Skipped && !onSheet.Yes;
+    /// <summary>Answered by the owner (scan, pick, units) and not on a sheet yet: "Ask again" undoes the answers.</summary>
+    public bool CanAskAgain => Line.Input.HasAnswers && !onSheet.Yes && !IsLeftOut;
     public string StatusText => onSheet.Yes ? "On sheet" : Line.Input.Skipped ? "Left out" : Line.WaitingForNewItem ? "New: SAVE it" : Question is null
         ? (Line.Status == ReceiptLineStatus.Inactive ? "Inactive" : "Ready")
         : Question.Kind switch
@@ -382,7 +384,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     // The question being asked.
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasQuestion), nameof(ShowBarcode), nameof(BarcodeLabel), nameof(ShowNumber), nameof(ShowYes), nameof(NumberLabel),
-        nameof(Candidates), nameof(HasCandidates), nameof(QuestionText), nameof(QuestionDetail), nameof(StepText), nameof(ShowAllDone), nameof(CanNewItem))]
+        nameof(Candidates), nameof(HasCandidates), nameof(QuestionText), nameof(QuestionDetail), nameof(QuestionHeading), nameof(QuestionBullets), nameof(StepText), nameof(ShowAllDone), nameof(CanNewItem))]
     private ReceiptQuestion? _question;
 
     public bool HasQuestion => Question is not null;
@@ -390,7 +392,11 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     public bool ShowBarcode => Question?.WantsBarcode == true;
     public string BarcodeLabel => Question?.Kind == QuestionKind.PickItem ? "New or not listed? Scan its barcode" : "Barcode (scan or type)";
     public bool ShowNumber => Question?.WantsNumber == true;
-    public bool ShowYes => Question?.Kind == QuestionKind.Confirm;
+    /// <summary>
+    /// No separate Yes button any more: the units the app worked out are already in the box, so OK agrees and a typed
+    /// number corrects it (the owner asked for one button).
+    /// </summary>
+    public bool ShowYes => false;
     public string NumberLabel => Question?.Kind switch
     {
         QuestionKind.Units or QuestionKind.Confirm => "Units that came in",
@@ -398,6 +404,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     };
     public string QuestionText => Question?.Text ?? "";
     public string QuestionDetail => Question?.Detail ?? "";
+    public string QuestionHeading => Question?.Heading ?? "";
+    public IReadOnlyList<string> QuestionBullets => Question?.Bullets ?? [];
     public string StepText
     {
         get
@@ -486,6 +494,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         _drawingPdf = pdf is not null;
         _located = new Dictionary<int, LinePlace>();
         _currentLine = 0;
+        SetLastAnswered([]);
         RefreshOpen(advanceFrom: 0);
         OnPropertyChanged(nameof(HasOpen));
         OnPropertyChanged(nameof(ShowEmpty));
@@ -637,6 +646,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         if (question?.Line != Question?.Line) UnknownBarcode = ""; // a barcode scanned for another row
         Question = null; // re-raise even when it's the same question with new numbers
         Question = question;
+        // "This item adds 12 units?": 12 is already in the box, so OK agrees.
+        if (question?.Suggested is decimal suggested) NumberText = suggested.ToString("0.##", CultureInfo.InvariantCulture);
         MakeStockSheetCommand.NotifyCanExecuteChanged();
         ExportCsvCommand.NotifyCanExecuteChanged();
         StageTickedCommand.NotifyCanExecuteChanged();
@@ -779,6 +790,56 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     private Task PutBack(SavedRowViewModel? row) =>
         row is { IsLeftOut: true } ? ChangeAsync(row.Number, i => i with { Skipped = false }, advance: false) : Task.CompletedTask;
 
+    /// <summary>"Ask again" on a row: back to how it was read, so its question comes up again (hand-off 8: no way to undo a scan).</summary>
+    [RelayCommand]
+    private async Task AskAgain(SavedRowViewModel? row)
+    {
+        if (row is not { CanAskAgain: true }) return;
+        await UndoAsync([row.Number]);
+    }
+
+    /// <summary>The rows the last answer changed (this session only): "Undo" on the question card asks them again.</summary>
+    private IReadOnlyList<int> _lastAnswered = [];
+    public bool CanUndo => _lastAnswered.Count > 0;
+    public string UndoTip => _lastAnswered.Count == 0 ? "" : $"Undo the last answer: ask row {string.Join(", ", _lastAnswered)} again";
+
+    [RelayCommand]
+    private Task Undo() => UndoAsync(_lastAnswered);
+
+    private async Task UndoAsync(IReadOnlyList<int> rows)
+    {
+        if (_session is null || _open is null || rows.Count == 0) return;
+        var onSheet = _session.LinesOnStockSheets;
+        var undone = new List<int>();
+        try
+        {
+            foreach (var n in rows.Where(n => !onSheet.ContainsKey(n)))
+                if (await _session.UndoAnswersAsync(n) is not null) undone.Add(n);
+            if (undone.Count > 0) Save();
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Saved receipt {_open.Id}: asking rows {string.Join(",", rows)} again failed", ex);
+            Status = "Couldn't undo that: " + ex.Message;
+            return;
+        }
+        SetLastAnswered([]);
+        if (undone.Count == 0) { Status = "Nothing to undo on that row."; return; }
+        _log.Info($"Saved receipt {_open.Id}: row {string.Join(", ", undone)} asked again (the owner's answers undone).");
+        _currentLine = undone.Min();
+        BarcodeText = "";
+        NumberText = "";
+        Status = $"Row {string.Join(", ", undone)} is back to how it was read. Answer it again.";
+        RefreshOpen();
+    }
+
+    private void SetLastAnswered(IReadOnlyList<int> rows)
+    {
+        _lastAnswered = rows;
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(UndoTip));
+    }
+
     [RelayCommand]
     private Task Pick(ReceiptCandidateViewModel? c)
     {
@@ -826,6 +887,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         {
             foreach (var line in rows) await _session.UpdateLineAsync(line, change);
             Save();
+            // An answer (not Put back) can be undone from the question card.
+            if (advance) SetLastAnswered(rows);
         }
         catch (Exception ex)
         {

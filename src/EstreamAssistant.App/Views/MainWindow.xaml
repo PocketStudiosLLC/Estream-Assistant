@@ -273,28 +273,29 @@
                     <!-- The receipt box: the receipt, the stock sheet rows, or both (Split: receipt on top, rows below) -->
                     <Border Grid.Column="1" Style="{StaticResource Card}" Visibility="{Binding HasOpen, Converter={StaticResource Visible}}">
                         <DockPanel>
-                            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding ShowZoom, Converter={StaticResource Visible}}">
+                            <DockPanel x:Name="ReceiptHeader" DockPanel.Dock="Top" Margin="0,0,0,8" SizeChanged="ReceiptHeader_SizeChanged">
+                                <StackPanel x:Name="ReceiptZoom" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding ShowZoom, Converter={StaticResource Visible}}"
+                                            SizeChanged="ReceiptHeader_SizeChanged">
                                     <Button Content="−" Command="{Binding ZoomOutCommand}" MinWidth="32" Padding="6,0" MinHeight="26" ToolTip="Smaller (or Ctrl + scroll)" />
                                     <TextBlock Text="{Binding ZoomText}" VerticalAlignment="Center" Margin="6,0" FontSize="13" Foreground="{StaticResource Muted}" MinWidth="40" TextAlignment="Center" />
                                     <Button Content="+" Command="{Binding ZoomInCommand}" MinWidth="32" Padding="6,0" MinHeight="26" ToolTip="Bigger (or Ctrl + scroll, or double-click the receipt)" />
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal">
+                                <StackPanel x:Name="ReceiptViews" DockPanel.Dock="Left" Orientation="Horizontal">
                                     <RadioButton Content="Receipt" Style="{StaticResource ViewToggle}" IsChecked="{Binding IsReceiptView}"
                                                  ToolTip="Show the receipt" />
                                     <RadioButton Content="Stock Sheet" Style="{StaticResource ViewToggle}" IsChecked="{Binding IsSheetView}" Margin="6,0,0,0"
                                                  ToolTip="Show the stock sheet rows" />
                                     <RadioButton Content="Split" Style="{StaticResource ViewToggle}" IsChecked="{Binding IsSplitView}" Margin="6,0,0,0"
                                                  ToolTip="The receipt on top, at the row being worked on; the stock sheet rows below" />
-                                    <!-- What the highlight colours mean -->
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                                        <Border Width="12" Height="12" CornerRadius="2" Background="#F5C542" VerticalAlignment="Center" />
-                                        <TextBlock Text="Not found" FontSize="12" Foreground="{StaticResource Muted}" Margin="4,0,10,0" VerticalAlignment="Center" />
-                                        <Border Width="12" Height="12" CornerRadius="2" Background="#30A46C" VerticalAlignment="Center" />
-                                        <TextBlock Text="Can't read a number" FontSize="12" Foreground="{StaticResource Muted}" Margin="4,0,10,0" VerticalAlignment="Center" />
-                                        <Border Width="12" Height="12" CornerRadius="2" Background="#3E8BFF" VerticalAlignment="Center" />
-                                        <TextBlock Text="Other" FontSize="12" Foreground="{StaticResource Muted}" Margin="4,0,0,0" VerticalAlignment="Center" />
-                                    </StackPanel>
+                                </StackPanel>
+                                <!-- What the highlight colours mean. Hidden when it doesn't fit (half a screen): see ReceiptHeader_SizeChanged. -->
+                                <StackPanel x:Name="ColorLegend" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="14,0,0,0">
+                                    <Border Width="12" Height="12" CornerRadius="2" Background="#F5C542" VerticalAlignment="Center" />
+                                    <TextBlock Text="Not found" FontSize="12" Foreground="{StaticResource Muted}" Margin="4,0,10,0" VerticalAlignment="Center" />
+                                    <Border Width="12" Height="12" CornerRadius="2" Background="#30A46C" VerticalAlignment="Center" />
+                                    <TextBlock Text="Can't read a number" FontSize="12" Foreground="{StaticResource Muted}" Margin="4,0,10,0" VerticalAlignment="Center" />
+                                    <Border Width="12" Height="12" CornerRadius="2" Background="#3E8BFF" VerticalAlignment="Center" />
+                                    <TextBlock Text="Other" FontSize="12" Foreground="{StaticResource Muted}" Margin="4,0,0,0" VerticalAlignment="Center" />
                                 </StackPanel>
                             </DockPanel>
                             <Grid>
@@ -391,6 +392,10 @@
                                                                       ToolTip="Tick to put this row's new cost in Pending changes (Add ticked to changes)" />
                                                             <TextBlock DockPanel.Dock="Left" Text="{Binding RowText}" Width="58" FontWeight="SemiBold" Foreground="{StaticResource Muted}" />
                                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                                                                <Button Content="Ask again" Padding="6,0" MinHeight="22" FontSize="12" Margin="0,0,6,0"
+                                                                        Command="{Binding DataContext.PendingReceipts.AskAgainCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                        CommandParameter="{Binding}" Visibility="{Binding CanAskAgain, Converter={StaticResource Visible}}"
+                                                                        ToolTip="Undo what was answered on this row (the scanned item, the units) so it asks again" />
                                                                 <Button Content="Put back" Padding="6,0" MinHeight="22" FontSize="12" Margin="0,0,6,0"
                                                                         Command="{Binding DataContext.PendingReceipts.PutBackCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                         CommandParameter="{Binding}" Visibility="{Binding IsLeftOut, Converter={StaticResource Visible}}"
@@ -436,8 +441,8 @@
                     <Grid Grid.Column="2">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" MinHeight="120" />
-                            <RowDefinition Height="*" MinHeight="150" />
+                            <RowDefinition Height="3*" MinHeight="160" />
+                            <RowDefinition Height="2*" MinHeight="120" />
                         </Grid.RowDefinitions>
                     <Border Style="{StaticResource Card}" Visibility="{Binding HasOpen, Converter={StaticResource Visible}}">
                         <DockPanel>
@@ -472,14 +477,27 @@
                                 <StackPanel>
                                     <DockPanel>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button Content="↶ Undo" Command="{Binding UndoCommand}" Padding="8,1" Height="26" MinWidth="70" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                    Visibility="{Binding CanUndo, Converter={StaticResource Visible}}" ToolTip="{Binding UndoTip}" />
                                             <Button Content="◀ Back" Command="{Binding PreviousCommand}" Padding="8,1" Height="26" MinWidth="76" FontSize="12" VerticalAlignment="Center" ToolTip="The question before" />
                                             <Button Content="Later ▶" Command="{Binding NextCommand}" Padding="8,1" Height="26" MinWidth="76" FontSize="12" VerticalAlignment="Center" Margin="6,0,0,0"
                                                     ToolTip="Skip this one for now: it stays on the list" />
                                         </StackPanel>
                                         <TextBlock Text="{Binding StepText}" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
                                     </DockPanel>
-                                    <TextBlock Text="{Binding QuestionText}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,2" />
-                                    <TextBlock Text="{Binding QuestionDetail}" FontSize="13" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
+                                    <!-- The item, then • cost change • what to do (the owner's layout). Why it asks: the tooltip. -->
+                                    <TextBlock Text="{Binding QuestionHeading}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,4"
+                                               ToolTip="{Binding QuestionDetail}" />
+                                    <ItemsControl ItemsSource="{Binding QuestionBullets}" ToolTip="{Binding QuestionDetail}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <DockPanel Margin="0,1">
+                                                    <TextBlock DockPanel.Dock="Left" Text="•" FontSize="15" Margin="2,0,8,0" />
+                                                    <TextBlock Text="{Binding}" FontSize="15" TextWrapping="Wrap" />
+                                                </DockPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
                                     <ItemsControl ItemsSource="{Binding Candidates}" Margin="0,6,0,0" Visibility="{Binding HasCandidates, Converter={StaticResource Visible}}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate DataType="{x:Type vm:ReceiptCandidateViewModel}">
@@ -520,32 +538,37 @@
                             <!-- Nothing left to ask -->
                             <Border DockPanel.Dock="Top" Background="{StaticResource AppBubble}" CornerRadius="8" Padding="12,10" Margin="0,8,0,4"
                                     Visibility="{Binding ShowAllDone, Converter={StaticResource Visible}}">
-                                <TextBlock Text="{Binding DoneText}" FontSize="15" TextWrapping="Wrap" />
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="↶ Undo" Command="{Binding UndoCommand}" Padding="8,1" Height="26" MinWidth="70" FontSize="12"
+                                            VerticalAlignment="Top" Margin="8,0,0,0" Visibility="{Binding CanUndo, Converter={StaticResource Visible}}" ToolTip="{Binding UndoTip}" />
+                                    <TextBlock Text="{Binding DoneText}" FontSize="15" TextWrapping="Wrap" />
+                                </DockPanel>
                             </Border>
 
                             <TextBlock DockPanel.Dock="Top" Text="{Binding Status}" Foreground="{StaticResource Warning}" TextWrapping="Wrap" Margin="2,4"
                                        Visibility="{Binding Status, Converter={StaticResource Visible}}" />
 
+                            <!-- Wrapping rows, buttons at their own height: beside a wrapping note they stretched to its
+                                 height at half a screen (hand-off 8 screenshot). -->
                             <StackPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
                                 <!-- Costs: the ticked rows go to Pending changes -->
-                                <DockPanel Margin="0,0,0,6">
-                                    <Button DockPanel.Dock="Right" Content="Add ticked to changes" Command="{Binding StageTickedCommand}"
+                                <WrapPanel HorizontalAlignment="Right">
+                                    <CheckBox Content="With a new price from cost" IsChecked="{Binding StagePrices}" VerticalAlignment="Center" FontSize="13" Margin="0,0,8,0"
+                                              ToolTip="Sets each ticked item's price from its new cost with the margin in Settings > Pricing" />
+                                    <Button Content="Add ticked to changes" Command="{Binding StageTickedCommand}" VerticalAlignment="Center"
                                             ToolTipService.ShowOnDisabled="True"
                                             ToolTip="Puts the new case cost of each ticked row in Pending changes below (and a new price, when the box is ticked). Nothing is saved until SAVE." />
-                                    <CheckBox Content="With a new price from cost" IsChecked="{Binding StagePrices}" VerticalAlignment="Center" FontSize="13"
-                                              ToolTip="Sets each ticked item's price from its new cost with the margin in Settings > Pricing" />
-                                </DockPanel>
+                                </WrapPanel>
                                 <!-- Stock -->
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" Content="Make stock sheet…" Command="{Binding MakeStockSheetCommand}" Style="{StaticResource PrimaryButton}"
-                                            ToolTipService.ShowOnDisabled="True"
-                                            ToolTip="Makes a stock sheet with on hand + the units received for the ready rows (asks first). The stock changes when you post it on the Stock counts tab." />
-                                    <Button DockPanel.Dock="Right" Content="Export CSV…" Command="{Binding ExportCsvCommand}" Margin="0,0,8,0"
+                                <WrapPanel HorizontalAlignment="Right">
+                                    <Button Content="Export CSV…" Command="{Binding ExportCsvCommand}" VerticalAlignment="Center"
                                             ToolTipService.ShowOnDisabled="True"
                                             ToolTip="Save the ready rows' stock sheet (UPC,Count: on hand + received) as a CSV file. It doesn't make a sheet in eStream." />
-                                    <TextBlock Text="Nothing here uses Claude." FontSize="12" Foreground="{StaticResource Muted}"
-                                               TextWrapping="Wrap" VerticalAlignment="Center" />
-                                </DockPanel>
+                                    <Button Content="Make stock sheet…" Command="{Binding MakeStockSheetCommand}" Style="{StaticResource PrimaryButton}" VerticalAlignment="Center"
+                                            ToolTipService.ShowOnDisabled="True"
+                                            ToolTip="Makes a stock sheet with on hand + the units received for the ready rows (asks first). The stock changes when you post it on the Stock counts tab." />
+                                </WrapPanel>
+                                <TextBlock Text="Nothing here uses Claude." FontSize="12" Foreground="{StaticResource Muted}" HorizontalAlignment="Right" Margin="0,2,4,0" />
                             </StackPanel>
 
                             <Border />
@@ -604,6 +627,8 @@
                                             <StackPanel Style="{StaticResource FieldCell}" ToolTip="Units sold each of the last 4 weeks, newest first"><TextBlock Text="Sales" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding SalesText}" Style="{StaticResource CellValue}" /></StackPanel>
                                             <StackPanel Style="{StaticResource FieldCell}" ToolTip="Last received on an invoice"><TextBlock Text="Received" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding LastReceivedText}" Style="{StaticResource CellValue}" /></StackPanel>
                                         </WrapPanel>
+                                        <TextBlock Text="{Binding GmNote}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap"
+                                                   Visibility="{Binding GmNote, Converter={StaticResource Visible}}" />
                                         <ItemsControl ItemsSource="{Binding ContextNotes}" Margin="0,8,0,0"
                                                       Visibility="{Binding HasContext, Converter={StaticResource Visible}}">
                                             <ItemsControl.ItemTemplate>

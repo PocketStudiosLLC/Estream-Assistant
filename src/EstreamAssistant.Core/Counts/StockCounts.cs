@@ -493,18 +493,20 @@ public sealed class StockCounts
         List<StockSheetRecord> ours;
         lock (_gate) ours = _sheets.Where(s => s.SheetId is not null && !s.Posted && !s.Gone && !s.IsMock).ToList();
         if (ours.Count == 0) return;
-        HashSet<int> inEStream;
+        IReadOnlySet<int> inEStream;
         try
         {
-            inEStream = (await _lookup.Repository.GetStockSheetsAsync(includeClosed: true, ct).ConfigureAwait(false)).Select(s => s.Id).ToHashSet();
+            // Just the app's own sheet numbers: quick, so a sheet deleted in eStream shows on the next tab switch.
+            inEStream = await _lookup.Repository.GetStockSheetIdsAsync(ours.Select(s => s.SheetId!.Value).ToList(), ct).ConfigureAwait(false);
+            // None found at all: make sure the table isn't simply empty or unreadable before calling them all deleted.
+            if (inEStream.Count == 0
+                && (await _lookup.Repository.GetStockSheetsAsync(includeClosed: true, ct).ConfigureAwait(false)).Count == 0) return;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log?.Error("Checking the app's stock sheets in eStream failed", ex);
             return;
         }
-        // An empty list means the query found nothing at all: don't call every sheet deleted on that.
-        if (inEStream.Count == 0) return;
         var gone = ours.Where(s => !inEStream.Contains(s.SheetId!.Value)).Select(s => s.SheetId!.Value).ToHashSet();
         if (gone.Count == 0) return;
         lock (_gate)

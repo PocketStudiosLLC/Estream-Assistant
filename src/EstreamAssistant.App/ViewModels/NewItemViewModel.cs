@@ -184,13 +184,26 @@ public sealed partial class NewItemViewModel : ObservableObject
 
     public (ChangeRequest? Request, string? Error) ToRequest()
     {
-        if (PickedCategory() is not { } category)
-            return (null, CategoryText.Trim().Length == 0 ? "Pick a category: type its number or part of its name." : "Pick one category from the list.");
-        if (!Dec(Price, out var price) || price <= 0) return (null, "Type the price, like 4.79.");
+        // Everything that's missing in one line, so the owner fills the form in one go instead of one message at a
+        // time (the owner got "Type the price" on a form that only had a category).
+        var missing = new List<string>();
+        if (Description.Trim().Length == 0) missing.Add("Description");
+        var category = PickedCategory();
+        if (category is null && CategoryText.Trim().Length == 0) missing.Add("Category");
+        if (CaseCost.Trim().Length == 0 || Dec(CaseCost, out var cc0) && cc0 == 0) missing.Add("Case cost");
+        if (Packs.Trim().Length == 0 || Dec(Packs, out var p0) && p0 == 0) missing.Add("Packs");
+        if (Units.Trim().Length == 0 || Dec(Units, out var u0) && u0 == 0) missing.Add("Units");
+        if (Price.Trim().Length == 0 || Dec(Price, out var pr0) && pr0 == 0) missing.Add("Price");
+        if (For.Trim().Length == 0) missing.Add("For");
+        if (missing.Count > 0) return (null, "Missing: " + string.Join(", ", missing) + ".");
+
+        // Then values that are there but wrong.
+        if (category is null) return (null, "Pick one category from the list.");
+        if (!Dec(CaseCost, out var caseCost) || caseCost < 0) return (null, "Case cost must be a number above 0, like 12.00.");
+        if (!Dec(Packs, out var packs) || packs < 1 || packs != decimal.Truncate(packs)) return (null, "Packs must be a whole number, like 1.");
+        if (!Dec(Units, out var units) || units < 1 || units != decimal.Truncate(units)) return (null, "Units must be a whole number, like 12.");
+        if (!Dec(Price, out var price) || price < 0) return (null, "Price must be a number above 0, like 4.79.");
         if (!int.TryParse(For.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var forQty) || forQty < 1) return (null, "For must be a whole number, like 1 or 2.");
-        if (!Dec(CaseCost, out var caseCost) || caseCost <= 0) return (null, "Type the case cost, like 12.00. eStream won't make the item without it.");
-        if (!Dec(Packs, out var packs)) return (null, "Packs per case must be a whole number.");
-        if (!Dec(Units, out var units)) return (null, "Units per pack must be a whole number.");
         int? vendor = null;
         if (Vendor.Trim().Length > 0)
         {
@@ -200,6 +213,7 @@ public sealed partial class NewItemViewModel : ObservableObject
         decimal? min = null, max = null;
         if (Min.Trim().Length > 0) { if (!Dec(Min, out var m)) return (null, "Min must be a number."); min = m; }
         if (Max.Trim().Length > 0) { if (!Dec(Max, out var m)) return (null, "Max must be a number."); max = m; }
+        if (min is decimal lo && max is decimal hi && lo > hi) return (null, $"Min ({lo:0.##}) is above Max ({hi:0.##}).");
         return (new ChangeRequest
         {
             Upc = Barcode,
