@@ -353,6 +353,12 @@ public class PendingReceiptsTests : IDisposable
         var (s2, _) = Make();
         await s2.RestoreAsync(r.Source, r.Lines.Select(l => l.Input).ToList(), r.OnSheet);
         Assert.Equal(10901, s2.LinesOnStockSheets[1]);
+
+        // Sheet 10901 deleted in eStream and taken off the list: row 1 can go on a new sheet.
+        Assert.Equal(1, s2.ReleaseStockSheet(10901));
+        Assert.Empty(s2.LinesOnStockSheets);
+        Assert.Equal(1, again.ReleaseStockSheet(10901));
+        Assert.Empty(Assert.Single(again.Pending).OnSheet);
         Assert.Equal([2, 3], ReceiptQuestions.For(s2.Lines, s2.LinesOnStockSheets).Select(q => q.Line));
 
         // Answer row 2, save, and finish: the original goes to Receipts\Done, the lines stay for search_receipts.

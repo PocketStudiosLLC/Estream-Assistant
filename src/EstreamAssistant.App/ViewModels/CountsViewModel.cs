@@ -33,6 +33,8 @@ public sealed class SheetViewModel(StockSheetRecord s, string? postBlocked)
     public bool IsPosted => Record.Posted;
     public bool NeedsNumber => Record.SheetId is null;
     public bool CanPost => postBlocked is null;
+    /// <summary>Deleted in eStream: Delete… takes it off the app's list.</summary>
+    public bool CanDelete => Record.Gone && !Record.Posted;
     public string PostToolTip => postBlocked ?? "Post check first, then type the sheet number to post. NO UNDO.";
 }
 
@@ -206,6 +208,22 @@ public sealed partial class CountsViewModel : ObservableObject
         if (run.Ok) Comment = "";
     }
 
+    /// <summary>Takes a sheet that was deleted in eStream off the list (nothing in eStream changes).</summary>
+    [RelayCommand]
+    private void DeleteSheet(SheetViewModel? sheet)
+    {
+        if (sheet is not { CanDelete: true } || sheet.Record.SheetId is not int id) return;
+        var ok = ConfirmAction($"Delete sheet {id}?",
+            $"Sheet {id} was already deleted in eStream. This only takes it off this list. Nothing in eStream changes. " +
+            "Receipt rows that were on it can go on a new stock sheet.",
+            [$"Sheet {id}: {sheet.Detail}"], $"Delete sheet {id}", null);
+        if (ok is null) { Status = $"Sheet {id} is still on the list."; return; }
+        Status = _counts.RemoveGoneSheet(id) ? $"Sheet {id} taken off the list." : $"Sheet {id} couldn't be taken off the list.";
+    }
+
+    /// <summary>Checks again which of the app's sheets were deleted in eStream (when the tab is shown).</summary>
+    public Task RecheckSheetsAsync() => Task.Run(() => _counts.CheckSheetsStillInEStreamAsync());
+
     [RelayCommand]
     private void EnterNumber(SheetViewModel? sheet)
     {
@@ -241,11 +259,20 @@ public sealed partial class CountsViewModel : ObservableObject
             + $"To confirm, type the sheet number {id}.";
         if (await _counts.OnlyTestItemsAsync(id))
             intro = $"⚠ THIS SHEET HOLDS ONLY ZZ TEST ITEMS. Test sheets are DELETED in eStream, not posted. Press Cancel unless you really mean to post it. " + intro;
+        // Hand-off 7: what the owner saw and chose wasn't in the log, so it couldn't be checked afterwards.
+        _log.Info($"Post sheet {id}: confirm window shown. {intro}");
         var typed = ConfirmAction($"Post sheet {id}?", intro, lines, $"POST sheet {id}", id.ToString(CultureInfo.InvariantCulture));
-        if (typed is null) { Status = $"Not posted. Sheet {id} is still open."; return; }
+        if (typed is null)
+        {
+            Status = $"Not posted. Sheet {id} is still open.";
+            _log.Info($"Post sheet {id}: CANCELLED by the owner. Status: {Status}");
+            return;
+        }
+        _log.Info($"Post sheet {id}: owner typed {typed} and pressed POST.");
 
         var run = await Task.Run(() => _counts.PostAsync(id, typed, dryRunPassed: true));
         Status = run.Message;
+        _log.Info($"Post sheet {id}: {run.Post?.ToString() ?? "no outcome"}. Status: {Status}");
         CheckOutput = run.Output.Trim();
         ReportIssue($"Post sheet {id}", run);
         var (title, level) = run.Post switch

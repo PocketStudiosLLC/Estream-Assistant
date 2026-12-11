@@ -53,6 +53,8 @@ public partial class MainWindow : Window
         Tabs.SelectionChanged += async (_, e) =>
         {
             if (e.Source == Tabs && Tabs.SelectedIndex == HistoryTab && vm.History is not null) await vm.History.Refresh();
+            // A sheet the owner deleted in eStream shows "deleted in eStream" (and Delete…) without restarting the app.
+            if (e.Source == Tabs && Tabs.SelectedIndex == CountsTab && vm.Counts is not null) await vm.Counts.RecheckSheetsAsync();
         };
         vm.ShowResult = (title, text, level) => Box(text, title, MessageBoxButton.OK,
             level switch { StatusLevel.Ok => MessageBoxImage.Information, StatusLevel.Bad => MessageBoxImage.Error, _ => MessageBoxImage.Warning },
@@ -77,14 +79,10 @@ public partial class MainWindow : Window
             later.Confirm = (title, text) =>
                 Box(text, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
             // A new question: the barcode box when it wants a barcode, else the number box.
-            later.FocusAnswerRequested += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-            {
-                if (!IsActive || Tabs.SelectedIndex != PendingTab) return;
-                var box = later.ShowBarcode && later.BarcodeText.Length == 0 ? PendingBarcodeBox : later.ShowNumber ? PendingNumberBox : null;
-                if (box is null) return;
-                box.Focus();
-                box.SelectAll();
-            });
+            later.FocusAnswerRequested += (_, _) => FocusPendingAnswer();
+            // Opening the Building tab with a question waiting: scans go to its answer box, not the top box
+            // (a scan into the top box looks the item up instead).
+            Tabs.SelectionChanged += (_, e) => { if (e.Source == Tabs && Tabs.SelectedIndex == PendingTab) FocusPendingAnswer(); };
         }
         if (vm.PendingReceipts is { } zooming) HookReceiptZoom(zooming);
         // A receipt Claude has read, or an item the owner looked up: the Building tab. Costs added there: its Pending changes box.
@@ -280,7 +278,15 @@ public partial class MainWindow : Window
                 tb.Text = tb.Text[..^code.Length];
                 tb.CaretIndex = tb.Text.Length;
             }
+            // A scan into the top box always looks the item up: the owner picked that box (hand-off 7: with a receipt
+            // open, a scan there answered the receipt's question instead and the item never came up).
+            var intoScanBox = Keyboard.FocusedElement == ScanBox;
             _vm.ScanText = "";
+            if (intoScanBox && Tabs.SelectedIndex != CountsTab)
+            {
+                await _vm.HandleScanAsync(code);
+                return;
+            }
             if (Tabs.SelectedIndex == PendingTab && _vm.PendingReceipts is not null)
             {
                 // Building tab: the scan answers the question being asked (e.g. the barcode for row 4), else shows the item.
@@ -341,6 +347,16 @@ public partial class MainWindow : Window
                 await _vm.SubmitScanBoxCommand.ExecuteAsync(null);
         }
     }
+
+    /// <summary>The Building tab's answer box takes the focus when its question wants a barcode or a number.</summary>
+    private void FocusPendingAnswer() => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+    {
+        if (_vm.PendingReceipts is not { } later || !IsActive || Tabs.SelectedIndex != PendingTab || !later.HasQuestion) return;
+        var box = later.ShowBarcode && later.BarcodeText.Length == 0 ? PendingBarcodeBox : later.ShowNumber ? PendingNumberBox : null;
+        if (box is null) return;
+        box.Focus();
+        box.SelectAll();
+    });
 
     /// <summary>
     /// Keeps the scan box focused when idle (spec U2) so scans don't end up in

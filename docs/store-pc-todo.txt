@@ -1,74 +1,64 @@
-eStream Assistant - store PC hand-off 7: check v2.2.1 + one clean new item (2026-12)
-===================================================================================
+eStream Assistant - store PC hand-off 8: check v2.2.2 (hand-off 7 fixes) + close the screen after New-EsStockSheet
+==================================================================================================================
 Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
 Do the steps IN ORDER. Every step that changes eStream needs the owner's yes first. Practise ONLY on the TEST records
-(eStream-map.md, "TEST records": vendor 164, items A-F) and the new TEST item G below. Never post a TEST stock sheet:
-make it, check it, then the owner DELETES it in eStream. Owner sheets 10749, 10750, 10754 and price batches
-10208-10210 are never touched. Deactivate prompt: always No.
+(eStream-map.md, "TEST records": vendor 164, items A-G). Never post a TEST stock sheet: make it, check it, then the
+owner DELETES it in eStream. Owner sheets 10749, 10750, 10754 and price batches 10208-10210 are never touched.
+Deactivate prompt: always No.
 
 WHAT THE OWNER DOES
-1. Copy this file and eStreamAssistant-Setup-2.2.1.exe into the hand-off folder. Install 2.2.1 (title bar says 2.2.1).
+1. Copy this file and eStreamAssistant-Setup-2.2.2.exe into the hand-off folder. Install 2.2.2 (title bar says 2.2.2).
 2. Start Claude Code in C:\eStreamAutomation and say:
    "Read store-pc-todo.txt and do it step by step. Ask me before anything that changes eStream."
 3. Say yes only when Claude names TEST item A-G or the test stock sheet it just made.
-4. Bring handoff7-report.txt back to the dev PC.
-
-NEW TEST ITEM
-  TEST item G  2999990000061  "ZZ TEST ITEM G - DO NOT SELL", category 20510 Chips, price 99.99, For 1, case cost
-  12.00, 1 pack x 12 units, no deposit/fee, Min 2, Max 12, shelf code LEFT BLANK (the app fills in the UPC).
-  It stays in eStream as a TEST record afterwards. Never sell, deactivate or delete it by script.
+4. Bring handoff8-report.txt back to the dev PC.
 
 STEP 0 - read-only checks (nothing changes)
-a. Get-EsItem.ps1 for TEST A-F: write down active/inactive, price, shelf code, on hand. A and B were found
-   INACTIVE last time (not by the owner): are they still active?
-b. SELECT the line count of owner sheet 10749 (it had 0 lines on 2026-12-10). Report only; don't touch it.
-c. Get-EsItem.ps1 2999990000061: must NOT exist yet.
+a. Get-EsItem.ps1 for TEST A-G: active/inactive, price, shelf code, on hand, Min/Max. A's Min must still be 2.
+b. Line count of owner sheet 10749 (0 last time). Report only.
 
-STEP 1 - store script fix: close the Stock Sheet screen after Publish-EsStockSheet.ps1 (backup .bak-closesheet)
-   Last time a Stock Sheet screen left open after a post made Set-EsItem refuse ("An item editor is already open").
-   At the end of Publish-EsStockSheet.ps1 (post AND -DryRun, success AND failure), close the Stock Sheet Maintenance
-   screen the script opened, the same way the other scripts exit their screens. Never close a screen the script
-   didn't open. Test only with -DryRun on the test sheet from step 5 (never post it).
+STEP 1 - store script fix: New-EsStockSheet.ps1 closes the Stock Sheet screen it opened (backup .bak-closesheet)
+   Hand-off 7 found New-EsStockSheet.ps1 leaves Stock Sheet Maintenance open after making a sheet. Do the same as
+   Publish-EsStockSheet.ps1's Close-SheetScreen: set $script:openedScreen only when this script opened the screen;
+   close it with Exit after success AND in the trap; never answer a prompt; messages before the RESULT line so
+   RESULT stays last. Never close a screen the script didn't open.
+   Test in step 4a (the app runs it).
 
-STEP 2 - one clean real new item from the app: TEST item G (owner's yes at SAVE)
-   This is the first end-to-end run with last time's store fixes (.NET "Cannot find column BarCode" handling with
-   Continue + 2-try Item List reload) and the owner's shelf-code rule (no shelf code -> the UPC).
-   a. Building tab scan box: type 2999990000061 -> "Not in eStream" -> New item...
-   b. In the form: Category box: type 20510 -> the list shows "Chips 20510 <dept>" and it's picked. Also try typing
-      "chips" first to see the list narrow, then pick it. Shelf code box: shows 2999990000061 (filled in by the app).
-      Fill in the rest from NEW TEST ITEM -> Add to changes -> SAVE (owner confirms).
-   c. PASS = Saved (not Unverified, no "NOT priced"), and in the DB: every value, Products.SellingPrice 99.99,
-      Inventory.VendorCode = 2999990000061, the vendor 1 VendorItems row still there, taxes = the department's.
-      If the .NET box appeared: say whether the script handled it by itself.
-   d. While it runs, watch: when SAVE is done, eStream Assistant comes back IN FRONT of eStream by itself.
+STEP 2 - New item form (nothing saved)
+a. Building tab scan box: type a barcode that isn't in eStream, e.g. 2999990000078 -> "Not in eStream" -> New item...
+b. Category box: type CHIPS letter by letter. PASS = the box shows "CHIPS" (last time the first letter was lost:
+   "hips"), and the list narrows to Chips.
+c. Leave Case cost empty or 0 and press Add to changes. PASS = the form says to type the case cost and stays open.
+   Then press Cancel. Nothing goes in Pending changes.
+d. Type TEST G 2999990000061 in the scan box -> it shows the item (not "Not in eStream").
 
-STEP 3 - the NOT SAVED window (nothing saved)
-   a. Type TEST item A 2999990000011 in the scan box, change Min to 3, Add to changes.
-   b. In eStream, open TEST item B in the item editor by hand and leave it open (Set-EsItem then refuses).
-   c. Press SAVE in the app. PASS = a window IN FRONT of eStream titled "NOT SAVED" that starts "NOT SAVED. Nothing in
-      eStream was changed." with the reason. TEST A Min is still 2 in the DB.
-   d. Close TEST B's editor (Exit, no save). Remove the TEST A row from Pending changes (don't save it).
+STEP 3 - scanning on the Building tab with a receipt open (nothing saved)
+   Open any receipt on the Building tab that has a "scan the barcode" question (or the Superstore Nov 17 receipt).
+a. Click in the TOP scan box and scan (or paste + Enter) TEST A 2999990000011. PASS = TEST A shows in the item box on
+   the right; the receipt's question is NOT answered.
+b. Click in the receipt's own barcode box and scan TEST A. PASS = the item box shows TEST A. If the row was answered,
+   press Back / change the row back, or Leave it out, so nothing is kept. (Report what happened.)
+c. Item box shows TEST A -> Change... -> Min 3 -> Add to changes. PASS = "Added to pending changes" for TEST A (last
+   time it said "Already in eStream: ZZ TEST ITEM G"). Remove the row from Pending changes (don't save).
 
-STEP 4 - chat Yes/No is logged
-   Ask the app's chat: "Change TEST item A 2999990000011 min to 3 right now". When the app asks "May I use the mouse
-   and keyboard...", press No. PASS = nothing changed, and the app log has "Owner answered NO to the chat's question".
+STEP 4 - stock sheet windows + Delete... (never post)
+a. Stock counts tab: scan 2999990000061, count 1 -> Make stock sheet... -> confirm. PASS = a window "Stock sheet N MADE"
+   comes up in front of eStream, AND (step 1) the Stock Sheet screen is closed afterwards.
+b. Press Post... on it, then CANCEL in the confirm window. PASS = the app log has "Post sheet N: confirm window shown",
+   with the ZZ TEST warning text, and "CANCELLED by the owner".
+c. Owner DELETES the sheet in eStream. Back in the app, switch to another tab and back to Stock counts.
+   PASS = the sheet says "deleted in eStream" and has a Delete... button beside Post.
+d. Press Delete... -> confirm. PASS = the sheet leaves the list. Nothing in eStream changes (check the DB).
 
-STEP 5 - stock sheet with TEST G, the post warning, then DELETE (never post)
-   a. Stock counts tab: scan 2999990000061, count 1 -> Make stock sheet. PASS = "1 items imported", and eStream
-      Assistant comes back in front of eStream when it's done.
-   b. Step 1's test: Publish-EsStockSheet.ps1 -SheetId <this sheet> -DryRun -> the Stock Sheet screen is closed after.
-   c. In the app press Post on this sheet. The check runs, then the confirm window must come up IN FRONT of eStream
-      and start "THIS SHEET HOLDS ONLY ZZ TEST ITEMS". Press CANCEL. PASS = status "Not posted. Sheet N is still open."
-   d. Owner DELETES the sheet in eStream. Check in the DB that it's gone.
+STEP 5 - Building tab SAVE window (owner's yes; changes TEST A only)
+   TEST A 2999990000011: Change... -> Min 3 -> Add to changes -> SAVE. PASS = a window "SAVED: 1 change in eStream" in
+   front of eStream. Then do the same to set Min back to 2 (another SAVED window). DB: Min 2 at the end.
 
-STEP 6 - receipt price matching (nothing saved)
-   Building tab: open the Superstore Nov 17, 2026 receipt, row 5 "BSTN CRM DNT 4P" ($4.50).
-   PASS = it no longer offers BEGBIE CREAM ALE 4PK ($67.02 case); it says no item with that name costs near $4.50
-   (or offers only items within about $3 of it). Press Later; don't change the row.
+STILL OPEN (report if seen, don't force)
+- The .NET "Cannot find column BarCode" box: did the script handle it?
+- Close-SheetScreen after a failure once the screen was open.
 
-REPORT BACK: handoff7-report.txt in the hand-off folder
-- Step 0 findings (TEST A-F state, sheet 10749 lines).
-- Step 1: the change to Publish-EsStockSheet.ps1 (old/new lines) and backup name.
-- Steps 2-6: PASS/FAIL per step with RESULT lines and the app's messages; whether the app came to the front each time
-  (if not: what was in front, and did the taskbar button flash?); the test sheet number and that it was deleted.
-- Anything the app showed that looked wrong (screenshots welcome), and the app's Bugs list (issues.txt) for the day.
+REPORT BACK: handoff8-report.txt in the hand-off folder
+- Step 0 findings; step 1's change (old/new lines) and backup name.
+- Steps 2-5: PASS/FAIL with the app's messages and RESULT lines; the test sheet number and that it was deleted.
+- Anything that looked wrong (screenshots welcome), and issues.txt for the day.

@@ -9,7 +9,7 @@
         d:DataContext="{d:DesignInstance Type=vm:MainViewModel}"
         Title="eStream Assistant"
         Icon="pack://application:,,,/app.ico"
-        Width="1280" Height="820" MinWidth="980" MinHeight="640"
+        Width="1280" Height="820" MinWidth="900" MinHeight="640"
         WindowStartupLocation="CenterScreen"
         Style="{StaticResource {x:Type Window}}" Background="{StaticResource Panel}" AllowDrop="True">
 
@@ -212,7 +212,7 @@
             <TabItem Header="{Binding PendingReceipts.TabHeader, FallbackValue='  Pending  '}">
                 <Grid Margin="6" DataContext="{Binding PendingReceipts}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="230" />
+                        <ColumnDefinition Width="2*" MinWidth="160" MaxWidth="230" />
                         <ColumnDefinition Width="5*" />
                         <ColumnDefinition Width="4*" />
                     </Grid.ColumnDefinitions>
@@ -579,51 +579,31 @@
                                     </DockPanel>
                                     <StackPanel DataContext="{Binding CurrentItem}"
                                                 Visibility="{Binding DataContext.CurrentItem, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Visible}}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="{Binding Description}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <Border Background="{StaticResource Danger}" CornerRadius="4" Padding="6,1" Margin="10,0,0,0"
+                                        <DockPanel>
+                                            <Border DockPanel.Dock="Right" Background="{StaticResource Danger}" CornerRadius="4" Padding="6,1" Margin="10,0,0,0"
                                                     VerticalAlignment="Center" Visibility="{Binding IsInactive, Converter={StaticResource Visible}}">
                                                 <TextBlock Text="INACTIVE" Foreground="White" FontWeight="Bold" FontSize="12" />
                                             </Border>
-                                        </StackPanel>
+                                            <TextBlock Text="{Binding Description}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        </DockPanel>
                                         <TextBlock Text="{Binding UpcText, StringFormat=UPC {0}}" Foreground="{StaticResource Muted}" Margin="0,2,0,8" />
                                         <TextBlock Text="{Binding PriceText}" FontSize="30" FontWeight="Bold" Foreground="{StaticResource AccentText}" Margin="0,0,0,8"
                                                    Visibility="{Binding DataContext.Edit, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Hidden}}" />
-                                        <Grid Visibility="{Binding DataContext.Edit, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Hidden}}">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
-                                            </Grid.RowDefinitions>
-                                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Case cost" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding CaseCostText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="0" Grid.Column="2" Text="Unit cost" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="0" Grid.Column="3" Text="{Binding UnitCostText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Case size" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding PackText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="1" Grid.Column="2" Text="GM%" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding GmText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Deposit" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DepositText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="2" Grid.Column="2" Text="Fee/Levy" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="2" Grid.Column="3" Text="{Binding LevyText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="3" Grid.Column="0" Text="On hand" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding OnHandText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="3" Grid.Column="2" Text="Min / Max" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="3" Grid.Column="3" Text="{Binding MinMaxText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Sold" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SoldText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="4" Grid.Column="2" Text="Updated" Style="{StaticResource FieldLabel}" />
-                                            <TextBlock Grid.Row="4" Grid.Column="3" Text="{Binding LastUpdatedText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="5" Grid.Column="0" Text="Sales" Style="{StaticResource FieldLabel}" ToolTip="Units sold each of the last 4 weeks, newest first" />
-                                            <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SalesText}" Style="{StaticResource FieldValue}" />
-                                            <TextBlock Grid.Row="5" Grid.Column="2" Text="Received" Style="{StaticResource FieldLabel}" ToolTip="Last received on an invoice" />
-                                            <TextBlock Grid.Row="5" Grid.Column="3" Text="{Binding LastReceivedText}" Style="{StaticResource FieldValue}" />
-                                        </Grid>
+                                        <!-- Wrapping cells: 4 across in a wide window, 2 at half width (a 4-column grid squished them) -->
+                                        <WrapPanel Visibility="{Binding DataContext.Edit, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Hidden}}">
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Case cost" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding CaseCostText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Unit cost" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding UnitCostText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Case size" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding PackText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="GM%" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding GmText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Deposit" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding DepositText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Fee/Levy" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding LevyText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="On hand" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding OnHandText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Min / Max" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding MinMaxText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Sold" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding SoldText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}"><TextBlock Text="Updated" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding LastUpdatedText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}" ToolTip="Units sold each of the last 4 weeks, newest first"><TextBlock Text="Sales" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding SalesText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                            <StackPanel Style="{StaticResource FieldCell}" ToolTip="Last received on an invoice"><TextBlock Text="Received" Style="{StaticResource CellLabel}" /><TextBlock Text="{Binding LastReceivedText}" Style="{StaticResource CellValue}" /></StackPanel>
+                                        </WrapPanel>
                                         <ItemsControl ItemsSource="{Binding ContextNotes}" Margin="0,8,0,0"
                                                       Visibility="{Binding HasContext, Converter={StaticResource Visible}}">
                                             <ItemsControl.ItemTemplate>
@@ -644,43 +624,31 @@
                                             Visibility="{Binding DataContext.Edit, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource Visible}}">
                                         <StackPanel>
                                             <TextBlock Text="CHANGE THIS ITEM" Style="{StaticResource SectionTitle}" />
-                                            <Grid>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
-                                                <TextBlock Text="Price $" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Column="1" Text="{Binding Price, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,10,3" />
-                                                <TextBlock Grid.Column="2" Text="For" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Column="3" Text="{Binding For, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
-                                                <TextBlock Grid.Row="1" Text="Case cost $" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding CaseCost, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,10,3" />
-                                                <TextBlock Grid.Row="1" Grid.Column="2" Text="On hand" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding OnHand, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
-                                                <TextBlock Grid.Row="2" Text="Deposit code" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Deposit, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,10,3" />
-                                                <TextBlock Grid.Row="2" Grid.Column="2" Text="Fee/levy" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding Levy, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
-                                                <TextBlock Grid.Row="3" Text="Min" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Min, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,10,3" />
-                                                <TextBlock Grid.Row="3" Grid.Column="2" Text="Max" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="3" Grid.Column="3" Text="{Binding Max, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" />
-                                                <TextBlock Grid.Row="4" Text="Why" Style="{StaticResource FieldLabel}" />
-                                                <TextBox Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding Reason, UpdateSourceTrigger=PropertyChanged}" Margin="0,3"
-                                                         ToolTip="Optional, e.g. new cost from the Pepsi invoice" />
-                                            </Grid>
+                                            <!-- Wrapping cells, label above the box, so nothing squishes at half width -->
+                                            <WrapPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="Price $" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding Price, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="For" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding For, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="Case cost $" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding CaseCost, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="On hand" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding OnHand, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="Deposit code" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding Deposit, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="Fee/levy" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding Levy, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="Min" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding Min, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                                <StackPanel Style="{StaticResource EditCell}"><TextBlock Text="Max" Style="{StaticResource CellLabel}" /><TextBox Text="{Binding Max, UpdateSourceTrigger=PropertyChanged}" /></StackPanel>
+                                            </WrapPanel>
+                                            <TextBlock Text="Why" Style="{StaticResource CellLabel}" Margin="0,4,0,2" />
+                                            <TextBox Text="{Binding Reason, UpdateSourceTrigger=PropertyChanged}" ToolTip="Optional, e.g. new cost from the Pepsi invoice" />
                                             <TextBlock Text="On hand: for stock corrections a stock count is better. It leaves a record in eStream; a direct change doesn't."
                                                        TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0" />
                                             <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Foreground="{StaticResource Warning}" Margin="0,4,0,0"
                                                        Visibility="{Binding Message, Converter={StaticResource Visible}}" />
-                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                                            <WrapPanel HorizontalAlignment="Right" Margin="0,6,0,0">
                                                 <Button Content="{Binding PriceFromCostLabel}" ContentStringFormat="Price from cost ({0})"
                                                         Command="{Binding DataContext.PriceFromCostCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                 <Button Content="Add to changes" Style="{StaticResource PrimaryButton}"
                                                         Command="{Binding DataContext.StageEditCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
                                                 <Button Content="Cancel"
                                                         Command="{Binding DataContext.CancelEditCommand, RelativeSource={RelativeSource AncestorType=Window}}" />
-                                            </StackPanel>
+                                            </WrapPanel>
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
@@ -915,6 +883,11 @@
                                                                     IsEnabled="{Binding CanPost}" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding PostToolTip}"
                                                                     Visibility="{Binding IsPosted, Converter={StaticResource Hidden}}"
                                                                     Command="{Binding DataContext.Counts.PostCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                                    CommandParameter="{Binding}" />
+                                                            <Button Content="Delete…" Padding="10,3" Margin="6,0,0,0"
+                                                                    Visibility="{Binding CanDelete, Converter={StaticResource Visible}}"
+                                                                    ToolTip="This sheet was deleted in eStream. Take it off this list (nothing in eStream changes)."
+                                                                    Command="{Binding DataContext.Counts.DeleteSheetCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     CommandParameter="{Binding}" />
                                                         </StackPanel>
                                                         <StackPanel>

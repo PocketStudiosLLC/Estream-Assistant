@@ -49,10 +49,33 @@ public sealed record StockSheetRecord
     public bool Gone { get; init; }
 }
 
+/// <summary>The plain answer after "Make stock sheet": MADE or NOT made, in its own window.</summary>
+public sealed record SheetHeadline(string Title, string Text, ResultLevel Level)
+{
+    /// <summary>Null when the owner cancelled (nothing to report).</summary>
+    public static SheetHeadline? ForMake(SheetRun run, int rows)
+    {
+        if (run.Cancelled) return null;
+        if (run.Ok && run.SheetId is int id)
+            return new($"Stock sheet {id} MADE",
+                $"Stock sheet {id} MADE in eStream ({rows} item{(rows == 1 ? "" : "s")}).\n\n" +
+                "The stock is NOT added yet: post the sheet on the Stock counts tab.", ResultLevel.Good);
+        if (run.SheetId is int wrong)
+            return new($"Stock sheet {wrong} is NOT right", run.Message, ResultLevel.Warn);
+        if (run.MadeWithoutNumber)
+            return new("Stock sheet made: number unknown", run.Message, ResultLevel.Warn);
+        return new("NO stock sheet made", "NO stock sheet was made. Nothing in eStream changed.\n\n" + run.Message, ResultLevel.Bad);
+    }
+}
+
 public sealed record SheetRun(bool Ok, string Message, string Output, int? SheetId = null)
 {
     /// <summary>Set by a POST: whether eStream shows the sheet posted. Null for every other run.</summary>
     public PostOutcome? Post { get; init; }
+    /// <summary>The owner pressed Cancel at the confirmation: nothing ran.</summary>
+    public bool Cancelled { get; init; }
+    /// <summary>The sheet was made, but the script didn't report its number.</summary>
+    public bool MadeWithoutNumber { get; init; }
 }
 
 /// <summary>What a POST did, checked against eStream's database (the sheet is closed once posted).</summary>
@@ -143,6 +166,11 @@ public sealed class StockCounts
     }
 
     public event EventHandler? Changed;
+    /// <summary>
+    /// A stock sheet run finished, made or not (not when the owner pressed Cancel): the app shows a window saying
+    /// which, whoever started it (Building tab, Stock counts tab or the chat). Raised off the UI thread.
+    /// </summary>
+    public event EventHandler<SheetHeadline>? SheetFinished;
     /// <summary>Raised around engine work (for the "don't touch" overlay). The string says what's running.</summary>
     public event EventHandler<string>? WorkStarted;
     public event EventHandler? WorkFinished;
@@ -321,6 +349,18 @@ public sealed class StockCounts
         IReadOnlyList<string>? notes = null)
     {
         rows ??= Rows;
+        var run = await CreateSheetCoreAsync(rows, comment, ct, notes).ConfigureAwait(false);
+        if (SheetHeadline.ForMake(run, rows.Count) is { } h)
+        {
+            try { SheetFinished?.Invoke(this, h); }
+            catch (Exception ex) { _log?.Error("Showing the stock sheet result failed", ex); }
+        }
+        return run;
+    }
+
+    private async Task<SheetRun> CreateSheetCoreAsync(IReadOnlyList<CountRow> rows, string comment, CancellationToken ct,
+        IReadOnlyList<string>? notes)
+    {
         comment = (comment ?? "").Trim();
         if (comment.Length > 60) comment = comment[..60];
         if (rows.Count == 0) return new(false, "There are no counts.", "");
@@ -328,7 +368,7 @@ public sealed class StockCounts
         var csv = CountsCsv.Write(rows);
         var hash = CountsCsv.Hash(csv);
         StockSheetRecord? dup;
-        lock (_gate) dup = _sheets.FirstOrDefault(s => s.CountsHash == hash && !s.Failed);
+        lock (_gate) dup = _sheets.FirstOrDefault(s => s.CountsHash == hash && !s.Failed && !s.Gone);
         if (dup is not null)
             return new(false, $"These exact counts were already imported into sheet {dup.SheetId?.ToString() ?? "(number unknown)"} on {dup.Created:MMM d}. " +
                               "Imports add up in eStream, so the app won't import them again.", "");
@@ -336,7 +376,7 @@ public sealed class StockCounts
         var timing = (await TimingCheckAsync(rows, ct).ConfigureAwait(false)).ToList();
         foreach (var t in timing) _log?.Warn("Before making a stock sheet: " + t);
         if (!await ConfirmCreate(rows, comment, [.. notes ?? [], .. timing]).ConfigureAwait(false))
-            return new(false, "Cancelled. No stock sheet was made.", "");
+            return new(false, "Cancelled. No stock sheet was made.", "") { Cancelled = true };
 
         var run = await RunEngineAsync("Making the stock sheet", () => _executor.CreateSheetAsync(csv, comment, ct)).ConfigureAwait(false);
         if (!run.Ok && run.SheetId is null) return run;
@@ -364,7 +404,7 @@ public sealed class StockCounts
         }
         _log?.Info($"Stock sheet created: {record.SheetId?.ToString() ?? "number unknown"} ({rows.Count} items, mock={record.IsMock}).");
         return run.SheetId is null
-            ? run with { Ok = false, Message = "The sheet was made, but its number wasn't in the script output. Look it up in eStream, then use \"Enter number\" on the sheet." }
+            ? run with { Ok = false, MadeWithoutNumber = true, Message = "The sheet was made, but its number wasn't in the script output. Look it up in eStream, then use \"Enter number\" on the sheet." }
             : run;
     }
 
@@ -388,7 +428,26 @@ public sealed class StockCounts
     public bool HasSheetFor(IReadOnlyList<CountRow> rows)
     {
         var hash = CountsCsv.Hash(CountsCsv.Write(rows));
-        lock (_gate) return _sheets.Any(s => s.CountsHash == hash && !s.Failed);
+        lock (_gate) return _sheets.Any(s => s.CountsHash == hash && !s.Failed && !s.Gone);
+    }
+
+    /// <summary>A sheet was taken off the app's list (sheet number): receipt rows on it can go on a new sheet.</summary>
+    public event EventHandler<int>? SheetRemoved;
+
+    /// <summary>
+    /// Takes a sheet that was deleted in eStream off the app's list (Delete… on the Stock counts tab). Only a sheet
+    /// marked Gone: the app never deletes anything in eStream itself. False when it isn't one.
+    /// </summary>
+    public bool RemoveGoneSheet(int sheetId)
+    {
+        lock (_gate)
+            if (_sheets.RemoveAll(s => s.SheetId == sheetId && s.Gone && !s.Posted) == 0) return false;
+        _log?.Info($"Stock sheet {sheetId} (deleted in eStream) taken off the app's list by the owner.");
+        SaveRegistry();
+        Raise();
+        try { SheetRemoved?.Invoke(this, sheetId); }
+        catch (Exception ex) { _log?.Error($"Freeing the receipt rows on sheet {sheetId} failed", ex); }
+        return true;
     }
 
     /// <summary>For a sheet whose number the script didn't report: the owner types it from eStream.</summary>

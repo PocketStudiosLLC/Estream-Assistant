@@ -187,6 +187,31 @@ public sealed class SavedReceipts
     public SavedReceipt Rename(string id, string name, DateTime now) =>
         Change(id, r => r with { Name = string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries)) is var n && n.Length > 80 ? n[..80] : n, Updated = now });
 
+    /// <summary>
+    /// A sheet was deleted in eStream: every saved receipt's rows on it can go on a new sheet. Returns how many rows.
+    /// <paramref name="except"/> is the receipt open on the Building tab (its session saves it).
+    /// </summary>
+    public int ReleaseStockSheet(int sheetId, string? except = null)
+    {
+        var changed = new List<SavedReceipt>();
+        int rows = 0;
+        lock (_gate)
+        {
+            for (int i = 0; i < _all.Count; i++)
+            {
+                var r = _all[i];
+                if (r.Id == except || !r.OnSheet.ContainsValue(sheetId)) continue;
+                var keep = r.OnSheet.Where(kv => kv.Value != sheetId).ToDictionary(kv => kv.Key, kv => kv.Value);
+                rows += r.OnSheet.Count - keep.Count;
+                _all[i] = r with { OnSheet = keep };
+                changed.Add(_all[i]);
+            }
+        }
+        foreach (var r in changed) Write(r);
+        if (changed.Count > 0) Changed?.Invoke(this, EventArgs.Empty);
+        return rows;
+    }
+
     private SavedReceipt Change(string id, Func<SavedReceipt, SavedReceipt> change)
     {
         SavedReceipt updated;

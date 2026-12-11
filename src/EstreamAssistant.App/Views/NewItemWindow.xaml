@@ -38,7 +38,8 @@
                     <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding Size, UpdateSourceTrigger=PropertyChanged}" MaxLength="20" CharacterCasing="Upper" Margin="0,3"
                              ToolTip="e.g. 355 ML (optional)" />
                     <TextBlock Grid.Row="2" Text="Category" Style="{StaticResource FieldLabel}" />
-                    <ComboBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,3"
+                    <ComboBox x:Name="CategoryBox" Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,3"
+                              DropDownOpened="Category_DropDownOpened"
                               IsEditable="True" IsTextSearchEnabled="False" StaysOpenOnEdit="True" TextSearch.TextPath="Label"
                               IsKeyboardFocusWithinChanged="Category_FocusChanged"
                               ItemsSource="{Binding CategoryChoices}" SelectedItem="{Binding Category}"
@@ -55,7 +56,7 @@
                         </ComboBox.ItemTemplate>
                     </ComboBox>
                     <TextBlock Grid.Row="3" Text="Case cost $" Style="{StaticResource FieldLabel}" />
-                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding CaseCost, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,10,3" ToolTip="What one case costs the store (0 if not known)" />
+                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding CaseCost, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,10,3" ToolTip="What one case costs the store (needed: eStream won't make the item without it)" />
                     <TextBlock Grid.Row="3" Grid.Column="2" Text="Packs × units" Style="{StaticResource FieldLabel}" />
                     <StackPanel Grid.Row="3" Grid.Column="3" Orientation="Horizontal" Margin="0,3">
                         <TextBox Text="{Binding Packs, UpdateSourceTrigger=PropertyChanged}" Width="60" ToolTip="Packs per case" />

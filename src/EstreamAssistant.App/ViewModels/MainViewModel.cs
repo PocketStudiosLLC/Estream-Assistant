@@ -104,6 +104,19 @@ public sealed partial class MainViewModel : ObservableObject
         if (IsWorking) { Add(FeedKind.App, "Wait for the dry run or save to finish first."); return false; }
         NewItemDraft draft;
         IReadOnlyList<CategoryInfo> categories;
+        if (existing is null && hints.Upc.Trim().Length > 0)
+        {
+            // Already made (e.g. saved a moment ago): show it instead of a form that can only be refused.
+            Item? item = null;
+            try { item = (await _lookup.LookupUpcAsync(hints.Upc.Trim())).Item; }
+            catch (Exception ex) { _log.Error($"UPC lookup failed for {hints.Upc}", ex); }
+            if (item is not null)
+            {
+                Add(FeedKind.App, $"{hints.Upc.Trim()} is already in eStream: {item.Description.Trim()}. Use Change… on the item box instead.");
+                await ShowItemCardAsync(hints.Upc.Trim());
+                return false;
+            }
+        }
         try
         {
             categories = await _lookup.Repository.GetCategoriesAsync();
@@ -120,7 +133,11 @@ public sealed partial class MainViewModel : ObservableObject
         var vm = new NewItemViewModel(draft, categories, _codes, RuleForCategory, _settings.PriceEndings,
             async req => (await _pending.StageAsync([req]))[0]);
         if (!ShowNewItem(vm)) return false;
-        Add(FeedKind.App, $"New item {vm.Description.Trim().ToUpperInvariant()} ({vm.Barcode}) is in Pending changes. Press SAVE to make it in eStream.");
+        var name = vm.Description.Trim().ToUpperInvariant();
+        Add(FeedKind.App, $"New item {name} ({vm.Barcode}) is in Pending changes. Press SAVE to make it in eStream.");
+        ShowResult?.Invoke("Added to Pending changes",
+            $"ADDED to Pending changes: {name} ({vm.Barcode}).\n\nIt is NOT in eStream yet. Press SAVE (Building tab, Pending changes) to make it.",
+            StatusLevel.Ok);
         _chat.AddContextNote($"[owner added a NEW item to Pending changes] {vm.Description.Trim().ToUpperInvariant()} barcode {vm.Barcode}.");
         if (UnknownBarcode == vm.Barcode) UnknownBarcode = "";
         return true;
@@ -233,12 +250,24 @@ public sealed partial class MainViewModel : ObservableObject
                      + (newLabels > 0 ? $", {newLabels} new." : ".");
         var headline = SaveHeadline.After(r, _pending.Rows);
         Add(r.Ok ? FeedKind.App : FeedKind.Error, headline.Title + ". " + after, issueDetails: ProblemRows(_pending.Rows));
-        if (headline.Level != ResultLevel.Good) ShowHeadline(headline);
+        // Every SAVE ends with its own window, saved or not: the owner can't tell from the list alone (hand-off 6).
+        if (headline.Level == ResultLevel.Good)
+        {
+            var extra = _pending.Executor.DrivesEStream && r.Applied > 0
+                ? $"\n\nThe registers get the changes from eStream Server within about {_settings.RegisterUpdateMinutes} minutes." : "";
+            if (newLabels > 0) extra += $"\n\n{newLabels} new shelf label{(newLabels == 1 ? "" : "s")} to print (Reports > Shelf labels to print).";
+            ShowHeadline(headline with { Text = headline.Text + extra });
+        }
+        else ShowHeadline(headline);
         _chat.AddContextNote($"[SAVE at {DateTime.Now:HH:mm}: saved by the owner] {r.Summary} Rows: {RowsNote(rows)}");
         RefreshPending();
         // The item card may show old values now.
         if (CurrentItem is not null && rows.Any(x => x.Upc == CurrentItem.Upc))
             await LookupUpcAsync(CurrentItem.UpcText, fromScan: false);
+        // A barcode the item box showed as "Not in eStream" may be made now: show the item, not New item… again
+        // (hand-off 7: TEST G's New item… stayed in the item box after it was saved and was opened again).
+        else if (UnknownBarcode.Length > 0)
+            await ShowItemCardAsync(UnknownBarcode);
         RunFinished?.Invoke(this, EventArgs.Empty);
     }
 
@@ -866,6 +895,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             var r = await _lookup.LookupUpcAsync(code);
             if (r.Item is null) return;
+            UnknownBarcode = "";
             CurrentItem = new ItemCardViewModel(r.Item, r.Note, _codes);
             _ = CurrentItem.LoadContextAsync(_lookup);
         }

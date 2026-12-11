@@ -11,6 +11,25 @@ public sealed class CountsTests : IDisposable
     private readonly TempDir _dir = new();
     public void Dispose() => _dir.Dispose();
 
+    [Fact]
+    public void Stock_sheet_result_says_made_or_not()
+    {
+        var made = SheetHeadline.ForMake(new SheetRun(true, "", "", 10780), 3)!;
+        Assert.Equal("Stock sheet 10780 MADE", made.Title);
+        Assert.Contains("NOT added yet", made.Text);
+        Assert.Equal(EstreamAssistant.Core.Changes.ResultLevel.Good, made.Level);
+
+        var failed = SheetHeadline.ForMake(new SheetRun(false, "eStream Office isn't open.", ""), 3)!;
+        Assert.Equal("NO stock sheet made", failed.Title);
+        Assert.Contains("eStream Office isn't open.", failed.Text);
+        Assert.Equal(EstreamAssistant.Core.Changes.ResultLevel.Bad, failed.Level);
+
+        Assert.Equal("Stock sheet 10781 is NOT right", SheetHeadline.ForMake(new SheetRun(false, "x", "", 10781), 3)!.Title);
+        Assert.Equal("Stock sheet made: number unknown",
+            SheetHeadline.ForMake(new SheetRun(false, "x", "") { MadeWithoutNumber = true }, 3)!.Title);
+        Assert.Null(SheetHeadline.ForMake(new SheetRun(false, "Cancelled.", "") { Cancelled = true }, 3));
+    }
+
     private (StockCounts Counts, MockItemRepository Repo, ItemLookupService Lookup) Make(List<int>? protectedSheets = null, bool confirm = true)
     {
         var repo = new MockItemRepository { Delay = TimeSpan.Zero };

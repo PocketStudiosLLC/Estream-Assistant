@@ -69,7 +69,9 @@ public static class NewItemValidator
         if (forQty > 1) Num(ChangeField.For, N(forQty), forQty);
 
         var caseCost = req.CaseCost ?? 0;
-        if (caseCost < 0 || caseCost > 100_000) return Skip($"Case cost {M(caseCost)} isn't valid.");
+        // New-EsItem.ps1 refuses a case cost of 0 (hand-off 7: the form sent $0.00 and SAVE stopped at the check).
+        if (caseCost <= 0) return Skip("Type the case cost: a new item needs one above $0.");
+        if (caseCost > 100_000) return Skip($"Case cost {M(caseCost)} isn't valid.");
         if (decimal.Round(caseCost, 2) != caseCost) return Skip($"Case cost {caseCost} has more than 2 decimals.");
         Num(ChangeField.CaseCost, M(caseCost), caseCost);
 

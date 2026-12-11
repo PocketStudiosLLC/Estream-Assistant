@@ -244,6 +244,23 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             MakeStockSheetCommand.NotifyCanExecuteChanged();
             ExportCsvCommand.NotifyCanExecuteChanged();
         });
+        // A sheet deleted in eStream was taken off the list: its receipt rows are ready for a new sheet.
+        if (counts is not null) counts.SheetRemoved += (_, id) => OnUi(() =>
+        {
+            int freed = 0;
+            if (_session is not null && _open is not null)
+            {
+                freed = _session.ReleaseStockSheet(id);
+                if (freed > 0) Save();
+            }
+            freed += _saved.ReleaseStockSheet(id, except: _open?.Id);
+            if (freed > 0)
+            {
+                _log.Info($"Sheet {id} removed: {freed} receipt row(s) can go on a new stock sheet.");
+                if (_session is not null) RefreshOpen();
+                MakeStockSheetCommand.NotifyCanExecuteChanged();
+            }
+        });
         RefreshList();
     }
 
@@ -636,7 +653,12 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             BarcodeText = code;
             // A row that also needs a quantity waits for it (the owner types it, then presses Enter).
             if (!(Question.Kind == QuestionKind.ReadLine && NumberText.Trim().Length == 0)) await Answer();
-            else FocusAnswerRequested?.Invoke(this, EventArgs.Empty);
+            else
+            {
+                // Waiting for the count: the item box shows what was scanned meanwhile (hand-off 7: nothing came up).
+                if (ShowItemCard is not null) _ = ShowItemCard(code);
+                FocusAnswerRequested?.Invoke(this, EventArgs.Empty);
+            }
             return;
         }
         // Nothing waiting for a barcode: show the item in the item box.

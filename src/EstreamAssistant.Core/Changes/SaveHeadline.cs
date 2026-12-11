@@ -20,7 +20,7 @@ public sealed record SaveHeadline(string Title, string Text, ResultLevel Level)
     {
         int notDone = r.Failed + r.Skipped + r.Unverified;
         if (notDone == 0)
-            return new("SAVED", $"SAVED: {r.Applied} change{(r.Applied == 1 ? "" : "s")} in eStream.", ResultLevel.Good);
+            return new("SAVED", $"SAVED: {r.Applied} change{(r.Applied == 1 ? "" : "s")} in eStream." + NewItems(rows), ResultLevel.Good);
         if (r.Applied == 0 && r.Unverified == 0)
             return new("NOT SAVED", "NOT SAVED. Nothing in eStream was changed.\n\n" + Problems(rows), ResultLevel.Bad);
         var unpriced = rows.Any(x => x.Status == RowStatus.Unverified && x.Message.Contains("NOT priced", StringComparison.OrdinalIgnoreCase));
@@ -28,6 +28,16 @@ public sealed record SaveHeadline(string Title, string Text, ResultLevel Level)
             $"NOT ALL SAVED: {r.Applied} saved, {notDone} not saved or not right.\n\n" + Problems(rows) +
             (unpriced ? "\n\nA new item was made but NOT priced: fix it in eStream before selling it." : "") +
             (r.Unverified > 0 ? "\n\nCheck the Unverified rows in eStream." : ""), ResultLevel.Warn);
+    }
+
+    /// <summary>The new items this save made (applied rows stay in the list until the next change).</summary>
+    private static string NewItems(IReadOnlyList<ChangeRow> rows)
+    {
+        var made = rows.Where(x => x.IsNew && x.Status == RowStatus.Applied).ToList();
+        if (made.Count == 0) return "";
+        return $"\n\nNew item{(made.Count == 1 ? "" : "s")} made in eStream:\n"
+               + string.Join("\n", made.Take(MaxRows).Select(x => $"• {x.Description.Trim()} ({x.Request.Upc})"))
+               + (made.Count > MaxRows ? $"\n• and {made.Count - MaxRows} more" : "");
     }
 
     private static string Problems(IReadOnlyList<ChangeRow> rows)

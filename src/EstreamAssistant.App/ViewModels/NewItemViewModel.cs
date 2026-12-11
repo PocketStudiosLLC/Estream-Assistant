@@ -188,7 +188,7 @@ public sealed partial class NewItemViewModel : ObservableObject
             return (null, CategoryText.Trim().Length == 0 ? "Pick a category: type its number or part of its name." : "Pick one category from the list.");
         if (!Dec(Price, out var price) || price <= 0) return (null, "Type the price, like 4.79.");
         if (!int.TryParse(For.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var forQty) || forQty < 1) return (null, "For must be a whole number, like 1 or 2.");
-        if (!Dec(CaseCost, out var caseCost) || caseCost < 0) return (null, "Case cost must be a number (0 if you don't know it).");
+        if (!Dec(CaseCost, out var caseCost) || caseCost <= 0) return (null, "Type the case cost, like 12.00. eStream won't make the item without it.");
         if (!Dec(Packs, out var packs)) return (null, "Packs per case must be a whole number.");
         if (!Dec(Units, out var units)) return (null, "Units per pack must be a whole number.");
         int? vendor = null;

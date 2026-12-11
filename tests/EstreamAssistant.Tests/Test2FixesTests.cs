@@ -257,6 +257,27 @@ public sealed class Test4FixesTests : IDisposable
         Assert.True(Assert.Single(counts.Sheets).Gone);
         Assert.Contains("isn't in eStream", counts.PostBlockedReason(55555));
         Assert.False((await counts.PostDryRunAsync(55555)).Ok);
+
+        // Delete… takes it off the list, says which sheet so receipt rows can be freed, and the same counts can
+        // go on a new sheet (a deleted sheet doesn't count as "already imported").
+        int? removed = null;
+        counts.SheetRemoved += (_, id) => removed = id;
+        Assert.True(counts.RemoveGoneSheet(55555));
+        Assert.Empty(counts.Sheets);
+        Assert.Equal(55555, removed);
+        Assert.False(counts.RemoveGoneSheet(55555));
+    }
+
+    [Fact]
+    public async Task Only_a_sheet_deleted_in_estream_can_be_taken_off_the_list()
+    {
+        var repo = new MockItemRepository { Delay = TimeSpan.Zero };
+        var lookup = new ItemLookupService(repo, new NameCache(Path.Combine(_dir.Path, "n.json")));
+        var counts = new StockCounts(lookup, new RealLikeSheets(), () => [], _dir.Path) { ConfirmCreate = (_, _, _) => Task.FromResult(true) };
+        await counts.AddAsync([new CountInput("60410079591", 5)], addToExisting: false);
+        Assert.True((await counts.CreateSheetAsync(null, "x")).Ok);
+        Assert.False(counts.RemoveGoneSheet(55555));
+        Assert.Single(counts.Sheets);
     }
 
     [Fact]

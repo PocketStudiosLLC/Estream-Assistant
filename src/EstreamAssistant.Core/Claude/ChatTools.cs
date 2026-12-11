@@ -196,7 +196,7 @@ public static class ChatTools
               "category_id":{"type":"integer"},
               "price":{"type":"number","description":"Selling price for the 'for' quantity."},
               "for":{"type":"integer","description":"1 unless it sells as 'N for $X'."},
-              "case_cost":{"type":"number","description":"Cost of one case; 0 if not known."},
+              "case_cost":{"type":"number","description":"Cost of one case; must be above 0 (ask the owner if not known)."},
               "packs_per_case":{"type":"integer"},
               "units_per_pack":{"type":"integer"},
               "deposit":{"type":"integer","description":"Deposit code; 0 = none."},

@@ -106,6 +106,8 @@ public sealed class NewItemsTests : IDisposable
         Assert.Contains("commas", (await p.StageAsync([New(desc: "JONES, CREAM")]))[0].Message);
         Assert.Contains("stock sheet", (await p.StageAsync([New() with { OnHand = 12 }]))[0].Message);
         Assert.Contains("won't take", (await p.StageAsync([New(price: 5.01m) with { For = 2 }]))[0].Message);
+        // New-EsItem.ps1 refuses a case cost of 0 (hand-off 7), so the app stops it first.
+        Assert.Contains("case cost", (await p.StageAsync([New() with { CaseCost = 0 }]))[0].Message);
         Assert.Contains("last digit", (await p.StageAsync([New("777777000012")]))[0].Message);
     }
 
@@ -351,5 +353,19 @@ public sealed class NewItemsTests : IDisposable
         Assert.Equal("NOT ALL SAVED", part.Title);
         Assert.Contains("fix it in eStream before selling it", part.Text);
         Assert.Equal(ResultLevel.Warn, part.Level);
+    }
+
+    [Fact]
+    public void Saved_result_names_the_new_items_it_made()
+    {
+        var made = new ChangeRow
+        {
+            Upc = 777777000013, Description = "ZZ TEST NEW", Status = RowStatus.Applied,
+            Request = New(),
+        };
+        var h = SaveHeadline.After(new SaveRecord(true, DateTime.Now, "", 1, 0, 0, 0), [made]);
+        Assert.Equal(ResultLevel.Good, h.Level);
+        Assert.Contains("New item made in eStream", h.Text);
+        Assert.Contains("ZZ TEST NEW (777777000013)", h.Text);
     }
 }

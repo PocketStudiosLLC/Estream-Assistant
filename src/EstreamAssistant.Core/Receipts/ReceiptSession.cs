@@ -489,6 +489,20 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     }
 
     /// <summary>After a stock sheet was made from these lines: they can't go on another sheet.</summary>
+    /// <summary>A sheet was deleted in eStream: the rows that were on it can go on a new sheet. Returns how many.</summary>
+    public int ReleaseStockSheet(int sheetId)
+    {
+        int n;
+        lock (_gate)
+        {
+            var lines = _onSheet.Where(kv => kv.Value == sheetId).Select(kv => kv.Key).ToList();
+            foreach (var l in lines) _onSheet.Remove(l);
+            n = lines.Count;
+        }
+        if (n > 0) Changed?.Invoke(this, EventArgs.Empty);
+        return n;
+    }
+
     public void MarkOnStockSheet(IEnumerable<int> lineNumbers, int? sheetId)
     {
         lock (_gate) foreach (var n in lineNumbers) _onSheet[n] = sheetId;

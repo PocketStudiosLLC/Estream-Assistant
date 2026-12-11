@@ -174,6 +174,13 @@ public partial class App : Application
         mainVm.WatchDirect(direct);
         var window = new MainWindow(mainVm, settings);
         MainWindow = window;
+        // Every stock sheet run ends with a window saying MADE or NOT made (Building tab, Stock counts tab or the chat).
+        counts.SheetFinished += (_, h) => window.Dispatcher.BeginInvoke(() =>
+        {
+            _log?.Info($"Stock sheet result shown: {h.Title}");
+            mainVm.ShowResult?.Invoke(h.Title, h.Text,
+                h.Level switch { ResultLevel.Good => StatusLevel.Ok, ResultLevel.Warn => StatusLevel.Warn, _ => StatusLevel.Bad });
+        });
         // change_item_now asks here, in the app's own window: Claude can't answer it.
         tools.AskOwner = question => window.Dispatcher.InvokeAsync(() =>
         {
