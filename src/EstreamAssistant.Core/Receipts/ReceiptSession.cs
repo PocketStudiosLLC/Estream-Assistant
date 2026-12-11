@@ -59,8 +59,11 @@ public sealed record ReceiptLineInput
     /// </summary>
     public ReceiptLineInput? Before { get; init; }
 
-    /// <summary>The owner answered something on this row that "Ask again" can undo.</summary>
-    public bool HasAnswers => Before is { } b && b != this with { Before = null };
+    /// <summary>
+    /// The owner answered something on this row that "Ask again" can undo. A row answered before v2.2.3 has no
+    /// <see cref="Before"/>: its owner-given item, units or Yes still count (hand-off 9: row 5 from hand-off 8).
+    /// </summary>
+    public bool HasAnswers => Before is { } b ? b != this with { Before = null } : Upc is not null || Units is not null || Confirmed;
 }
 
 /// <summary>How to work out a proposed price from the new unit cost.</summary>
@@ -262,8 +265,10 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     {
         ReceiptLine? old;
         lock (_gate) old = _lines.GetValueOrDefault(lineNumber);
-        if (old is null || !old.Input.HasAnswers || old.Input.Before is not { } b) return null;
+        if (old is null || !old.Input.HasAnswers) return null;
         // Where it is on the picture stays as it is now (the pictures may have been renumbered since).
+        // No first read kept (answered before v2.2.3): take off what only the owner sets.
+        var b = old.Input.Before ?? old.Input with { Upc = null, Units = null, Confirmed = false, Skipped = false };
         var input = b with { Line = lineNumber, Before = null, Picture = old.Input.Picture, Top = old.Input.Top, Bottom = old.Input.Bottom };
         var lines = await SetLinesAsync("", [input], ct).ConfigureAwait(false);
         return lines.FirstOrDefault();

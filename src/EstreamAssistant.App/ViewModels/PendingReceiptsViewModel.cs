@@ -646,6 +646,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         if (question?.Line != Question?.Line) UnknownBarcode = ""; // a barcode scanned for another row
         Question = null; // re-raise even when it's the same question with new numbers
         Question = question;
+        OnPropertyChanged(nameof(CanUndo));
+        OnPropertyChanged(nameof(UndoTip));
         // "This item adds 12 units?": 12 is already in the box, so OK agrees.
         if (question?.Suggested is decimal suggested) NumberText = suggested.ToString("0.##", CultureInfo.InvariantCulture);
         MakeStockSheetCommand.NotifyCanExecuteChanged();
@@ -800,11 +802,30 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
 
     /// <summary>The rows the last answer changed (this session only): "Undo" on the question card asks them again.</summary>
     private IReadOnlyList<int> _lastAnswered = [];
-    public bool CanUndo => _lastAnswered.Count > 0;
-    public string UndoTip => _lastAnswered.Count == 0 ? "" : $"Undo the last answer: ask row {string.Join(", ", _lastAnswered)} again";
+
+    /// <summary>
+    /// What Undo (beside the answer box) takes back: the row being asked, when it already has an answer (e.g. a scanned
+    /// item, hand-off 9: row 5), else the rows the last answer changed.
+    /// </summary>
+    private IReadOnlyList<int> UndoRows()
+    {
+        if (_session is null) return [];
+        var onSheet = _session.LinesOnStockSheets;
+        if (Question is { } q && _session.Lines.FirstOrDefault(l => l.Number == q.Line) is { Input.HasAnswers: true } l && !onSheet.ContainsKey(l.Number))
+            return [l.Number];
+        return _lastAnswered;
+    }
+    public bool CanUndo => UndoRows().Count > 0;
+    public string UndoTip => UndoRows() switch
+    {
+        [] => "",
+        var rows when _session?.Lines.FirstOrDefault(l => l.Number == rows[0])?.Item is { } item && rows.Count == 1
+            => $"Take {item.Description.Trim()} off row {rows[0]} and ask it again",
+        var rows => $"Undo the answer on row {string.Join(", ", rows)} and ask again",
+    };
 
     [RelayCommand]
-    private Task Undo() => UndoAsync(_lastAnswered);
+    private Task Undo() => UndoAsync(UndoRows());
 
     private async Task UndoAsync(IReadOnlyList<int> rows)
     {

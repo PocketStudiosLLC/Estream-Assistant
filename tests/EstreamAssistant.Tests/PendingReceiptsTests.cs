@@ -423,6 +423,26 @@ public class PendingReceiptsTests : IDisposable
     }
 
     [Fact]
+    public async Task Ask_again_works_on_a_row_answered_before_the_first_read_was_kept()
+    {
+        // Hand-off 9: row 5 was answered with TEST A by v2.2.2, which kept no first read.
+        var (s, _) = Make();
+        await s.RestoreAsync("Superstore",
+            [L(5, "BSTN CRM DNT 4P", "999000111222", 1, 6m) with { Upc = "060410079591", Units = 12, Confirmed = true }],
+            new Dictionary<int, int?>());
+        Assert.Null(s.Lines[0].Input.Before);
+        Assert.True(s.Lines[0].Input.HasAnswers);
+
+        var back = await s.UndoAnswersAsync(5);
+        Assert.NotNull(back);
+        Assert.Null(back.Input.Upc);
+        Assert.Null(back.Input.Units);
+        Assert.False(back.Input.Confirmed);
+        Assert.Equal("999000111222", back.Input.Code);
+        Assert.Equal(QuestionKind.ScanBarcode, Assert.Single(ReceiptQuestions.For(s.Lines, s.LinesOnStockSheets)).Kind);
+    }
+
+    [Fact]
     public async Task Deleting_a_saved_receipt_keeps_its_scan_in_receipts_done()
     {
         var (s, _) = Make();
