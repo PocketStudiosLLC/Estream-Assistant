@@ -723,22 +723,21 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     }
 
     /// <summary>
-    /// How far the receipt's price can be from an item's cost for a name match to still count: up to 2½ times it,
-    /// or down to 40% of it. A receipt line at $4.50 isn't an item that costs $55.20.
+    /// How far the receipt's price can be from an item's cost (its case, pack or unit cost) for a name match to still
+    /// count: $3, or 15% of the price for bigger amounts. A $4.50 line isn't an item that costs $11.17 each.
     /// </summary>
-    internal const decimal MaxCostRatio = 2.5m;
+    internal const decimal MaxCostGap = 3.00m;
+    internal const decimal MaxCostGapShare = 0.15m;
 
-    /// <summary>
-    /// The price paid is near one of the item's costs: the case, one pack, or one unit (Superstore sells the single
-    /// bag that eStream has in a case of 12). True when either isn't known.
-    /// </summary>
+    /// <summary>True when the receipt price is near one of the item's costs, or there's nothing to compare.</summary>
     internal static bool CostIsNear(decimal? paid, Item? item)
     {
         if (paid is not > 0 || item is null) return true;
         var costs = new List<decimal> { item.CaseCost, item.UnitCost };
         if (item.PacksPerCase > 1 && item.CaseCost > 0) costs.Add(item.CaseCost / item.PacksPerCase);
         costs.RemoveAll(c => c <= 0);
-        return costs.Count == 0 || costs.Any(c => paid.Value / c is var r && r <= MaxCostRatio && r >= 1 / MaxCostRatio);
+        var allowed = Math.Max(MaxCostGap, paid.Value * MaxCostGapShare);
+        return costs.Count == 0 || costs.Any(c => Math.Abs(paid.Value - c) <= allowed);
     }
 
     private static string FarOffText(int farOff, ReceiptLineInput input) => farOff == 0 ? ""

@@ -110,7 +110,8 @@ public sealed class NewItemDrafter(ItemLookupService lookup, Func<CategoryInfo?,
             CaseCost = caseCost ?? 0,
             Deposit = deposit,
             Levy = levy,
-            ShelfCode = string.IsNullOrWhiteSpace(h.ShelfCode) ? null : h.ShelfCode.Trim(),
+            // No shelf code: the UPC (owner's rule; eStream won't keep a blank one).
+            ShelfCode = string.IsNullOrWhiteSpace(h.ShelfCode) ? EstreamAssistant.Core.Upc.UpcNormalizer.Normalize(h.Upc).TrimStart('0') : h.ShelfCode.Trim(),
             VendorId = h.VendorId,
             Reason = h.Reason,
             NewItem = new NewItemSpec

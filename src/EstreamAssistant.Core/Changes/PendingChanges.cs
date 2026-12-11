@@ -658,8 +658,8 @@ public sealed class PendingChanges
         res.MappedStatus == RowStatus.Skipped && r.Fields.Count > 0 && r.Fields.All(f => f.Field is ChangeField.ShelfCode or ChangeField.Vendor)
         && res.Message.Contains("No values", StringComparison.OrdinalIgnoreCase)
             ? r.Fields.Any(f => f.Field == ChangeField.ShelfCode)
-                ? "The store PC can't save shelf codes yet. Give it docs/store-pc-shelf-code.txt."
-                : "The store PC can't add vendors yet. Give it docs/store-pc-vendor.txt."
+                ? "The store PC can't save shelf codes: its Set-EsItem.ps1 is too old."
+                : "The store PC can't add vendors: its Set-EsItem.ps1 is too old."
             : null;
 
     internal static string? ReadBackMismatch(Item? item, IReadOnlyList<FieldChange> fields)
@@ -671,13 +671,13 @@ public sealed class PendingChanges
             if (f.Field == ChangeField.ShelfCode)
             {
                 if (!ChangeValidator.SameShelfCode(item.ShelfCode, f.New))
-                    bad.Add($"Shelf code is '{item.ShelfCode.Trim()}', expected {f.New} (the store PC may need docs/store-pc-shelf-code.txt)");
+                    bad.Add($"Shelf code is '{item.ShelfCode.Trim()}', expected {f.New} (the store PC's Set-EsItem.ps1 may be too old)");
                 continue;
             }
             if (f.Field == ChangeField.Vendor)
             {
                 if (!item.VendorIds.Contains((int)f.NewValue))
-                    bad.Add($"Vendor {f.NewValue:0} isn't on the item (the store PC may need docs/store-pc-vendor.txt)");
+                    bad.Add($"Vendor {f.NewValue:0} isn't on the item (the store PC's Set-EsItem.ps1 may be too old)");
                 continue;
             }
             if (f.Field == ChangeField.Description)
@@ -815,11 +815,15 @@ public sealed class PendingChanges
     private async Task<ChangeRow> BuildNewAsync(ChangeRequest req, CodeTables codes, CancellationToken ct, bool refreshCategories = false)
     {
         var spec = req.NewItem!;
+        // Owner's rule (hand-off 6): a new item without a shelf code gets its UPC. eStream won't keep a blank one
+        // (it saves "None", which deletes the vendor row) and its own default is "New Item <UPC>".
+        if (string.IsNullOrWhiteSpace(req.ShelfCode))
+            req = req with { ShelfCode = EstreamAssistant.Core.Upc.UpcNormalizer.Normalize(req.Upc).TrimStart('0') };
         var found = await _lookup.LookupUpcAsync(req.Upc, ct).ConfigureAwait(false);
         var categories = await CategoriesAsync(ct, refreshCategories).ConfigureAwait(false);
         var v = NewItemValidator.Validate(found, req, codes, categories);
         if (v.IsValid && NewItems is not { IsAvailable: true })
-            v = v with { SkipReason = "The store PC can't make new items yet. Give it docs/store-pc-new-items.txt." };
+            v = v with { SkipReason = "The store PC can't make new items: New-EsItem.ps1 isn't in C:\\eStreamAutomation." };
         var digits = EstreamAssistant.Core.Upc.UpcNormalizer.Normalize(req.Upc).TrimStart('0');
         long.TryParse(digits.Length is > 0 and <= 18 ? digits : "0", NumberStyles.None, CultureInfo.InvariantCulture, out var upc);
         var warnings = new List<string>();

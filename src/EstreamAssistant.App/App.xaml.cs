@@ -84,7 +84,7 @@ public partial class App : Application
         IPriceBatchExecutor priceBatches = real
             ? new PowerShellPriceBatchExecutor(settings.EngineFolder, paths.RunsFolder, _log)
             : new MockPriceBatchExecutor(repo, mockDone) { Delay = TimeSpan.FromSeconds(3) };
-        // New items (New-EsItem.ps1, docs/store-pc-new-items.txt).
+        // New items (New-EsItem.ps1 on the store PC).
         INewItemExecutor newItems = real
             ? new PowerShellNewItemExecutor(settings.EngineFolder, paths.RunsFolder, _log)
             : new MockNewItemExecutor(repo, mockDone) { Delay = TimeSpan.FromSeconds(3) };
@@ -98,7 +98,7 @@ public partial class App : Application
         _log.Info(priceBatches.IsAvailable
             ? $"Price batches: {priceBatches.Name}, for {pending.PriceBatchMinItems}+ price/cost-only rows (automatic)."
             : "Price batches: off (Import-/Apply-EsPriceBatch.ps1 not in the engine folder); every change uses the item editor.");
-        _log.Info(newItems.IsAvailable ? $"New items: {newItems.Name}." : "New items: off (New-EsItem.ps1 not in the engine folder; see docs/store-pc-new-items.txt).");
+        _log.Info(newItems.IsAvailable ? $"New items: {newItems.Name}." : "New items: off (New-EsItem.ps1 not in the engine folder).");
         var history = new HistoryService(
             executor.ResultsFolder is { } rf ? [rf] : [],
             paths.RunsFolder,
@@ -176,8 +176,14 @@ public partial class App : Application
         MainWindow = window;
         // change_item_now asks here, in the app's own window: Claude can't answer it.
         tools.AskOwner = question => window.Dispatcher.InvokeAsync(() =>
-            MessageBox.Show(window, question, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
-                == MessageBoxResult.Yes).Task;
+        {
+            Services.WindowFocus.BringToFront(window);
+            var yes = MessageBox.Show(window, question, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                == MessageBoxResult.Yes;
+            // Both answers go in the log (hand-off 6: the No wasn't recorded).
+            _log?.Info($"Owner answered {(yes ? "YES" : "NO")} to the chat's question: {question.Split('\n')[0]}");
+            return yes;
+        }).Task;
         window.Show();
 
         await mainVm.InitializeAsync();
@@ -400,11 +406,37 @@ public partial class App : Application
                         UnitsPerPack = 12,
                     }));
                     break;
+                case "--type-category":
+                    // --type-category "chip": types into the open New item form's Category box like the keyboard does.
+                    var typed = value;
+                    _ = Task.Delay(2500).ContinueWith(_ => window.Dispatcher.Invoke(() =>
+                    {
+                        var form = Windows.OfType<Views.NewItemWindow>().FirstOrDefault();
+                        var combo = form is null ? null : FindChild<System.Windows.Controls.ComboBox>(form, c => c.IsEditable);
+                        if (combo?.Template.FindName("PART_EditableTextBox", combo) is System.Windows.Controls.TextBox box)
+                        {
+                            box.Focus();
+                            box.Text = typed;
+                            box.CaretIndex = typed.Length;
+                        }
+                    }));
+                    break;
                 case "--tab" when int.TryParse(value, out var tab):
                     window.Tabs.SelectedIndex = tab;
                     break;
             }
         }
+    }
+
+    private static T? FindChild<T>(DependencyObject parent, Func<T, bool> fits) where T : DependencyObject
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is T t && fits(t)) return t;
+            if (FindChild(child, fits) is { } found) return found;
+        }
+        return null;
     }
 
     private static HashSet<long> DemoUpcs(string[] args, string flag)

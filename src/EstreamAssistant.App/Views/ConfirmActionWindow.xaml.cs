@@ -63,6 +63,7 @@ public partial class ConfirmActionWindow : Window
 
     public static string? Ask(Window owner, string title, string intro, IReadOnlyList<string> lines, string okText, string? mustType)
     {
+        Services.WindowFocus.BringToFront(owner);
         var w = new ConfirmActionWindow(title, intro, lines, okText, mustType) { Owner = owner };
         return w.ShowDialog() == true ? w.Typed : null;
     }

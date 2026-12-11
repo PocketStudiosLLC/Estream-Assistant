@@ -260,18 +260,6 @@ public sealed class Test4FixesTests : IDisposable
     }
 
     [Fact]
-    public void Twelve_digit_barcodes_get_a_warning_before_the_sheet()
-    {
-        var rows = new List<CountRow>
-        {
-            new(771163002506, "MINI BELLA MUSHROOMS", 1, 0, 1m),
-            new(60410079591, "LAYS ALL DRESS", 3, 0, 1m),
-        };
-        Assert.Contains("MINI BELLA", StockCounts.TwelveDigitWarning(rows));
-        Assert.Null(StockCounts.TwelveDigitWarning(rows.Skip(1).ToList()));
-    }
-
-    [Fact]
     public void A_wrong_sheet_names_the_missing_items()
     {
         // issues.txt, 2026-11-25: sheet 10768 left out both 12-digit G.H.CRETORS barcodes.

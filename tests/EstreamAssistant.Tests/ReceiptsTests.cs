@@ -334,6 +334,13 @@ public class ReceiptSessionTests : IDisposable
         Assert.True(ReceiptSession.CostIsNear(4.50m, new Item { Upc = 1, Description = "x", PacksPerCase = 1, UnitsPerPack = 12, CaseCost = 55.20m, UnitCost = 4.60m }));
         Assert.True(ReceiptSession.CostIsNear(null, bulk));
         Assert.True(ReceiptSession.CostIsNear(4.50m, new Item { Upc = 2, Description = "no cost yet" }));
+
+        // Superstore 2026-11-17: BSTN CRM DNT 4P at $4.50 was offered BEGBIE CREAM ALE 4PK, case $67.02 of 6 ($11.17 each).
+        var ale = new Item { Upc = 629216311610, Description = "BEGBIE CREAM ALE 4PK", PacksPerCase = 1, UnitsPerPack = 6, CaseCost = 67.02m, UnitCost = 11.17m };
+        Assert.False(ReceiptSession.CostIsNear(4.50m, ale));
+        Assert.True(ReceiptSession.CostIsNear(4.50m, new Item { Upc = 3, Description = "x", PacksPerCase = 1, UnitsPerPack = 1, CaseCost = 7.40m, UnitCost = 7.40m }));  // $2.90 off
+        Assert.False(ReceiptSession.CostIsNear(4.50m, new Item { Upc = 4, Description = "x", PacksPerCase = 1, UnitsPerPack = 1, CaseCost = 7.60m, UnitCost = 7.60m })); // $3.10 off
+        Assert.True(ReceiptSession.CostIsNear(60.00m, new Item { Upc = 5, Description = "x", PacksPerCase = 1, UnitsPerPack = 1, CaseCost = 68.50m, UnitCost = 68.50m })); // 15% of $60 = $9
     }
 
     [Fact]

@@ -38,23 +38,18 @@
                     <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding Size, UpdateSourceTrigger=PropertyChanged}" MaxLength="20" CharacterCasing="Upper" Margin="0,3"
                              ToolTip="e.g. 355 ML (optional)" />
                     <TextBlock Grid.Row="2" Text="Category" Style="{StaticResource FieldLabel}" />
-                    <ComboBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}" Margin="0,3"
-                              IsTextSearchEnabled="True" TextSearch.TextPath="Name" ToolTip="Its department sets the taxes in eStream. Type the first letters to jump.">
+                    <ComboBox Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,3"
+                              IsEditable="True" IsTextSearchEnabled="False" StaysOpenOnEdit="True" TextSearch.TextPath="Label"
+                              IsKeyboardFocusWithinChanged="Category_FocusChanged"
+                              ItemsSource="{Binding CategoryChoices}" SelectedItem="{Binding Category}"
+                              Text="{Binding CategoryText, UpdateSourceTrigger=PropertyChanged}" IsDropDownOpen="{Binding CategoryListOpen}"
+                              ToolTip="Type the category number or part of its name, then pick it. Its department sets the taxes in eStream.">
                         <ComboBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{Binding Name}" />
-                                    <TextBlock Text="{Binding Id}" Margin="10,0,0,0" Foreground="{StaticResource Muted}">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Id}" Value="0">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
+                                    <TextBlock Text="{Binding Info.Name}" />
+                                    <TextBlock Text="{Binding Info.Id}" Margin="10,0,0,0" Foreground="{StaticResource Muted}" />
+                                    <TextBlock Text="{Binding Dept}" Margin="10,0,0,0" Foreground="{StaticResource Muted}" />
                                 </StackPanel>
                             </DataTemplate>
                         </ComboBox.ItemTemplate>
@@ -78,7 +73,7 @@
                     <ComboBox Grid.Row="6" Grid.Column="3" ItemsSource="{Binding Levies}" SelectedItem="{Binding Levy}" DisplayMemberPath="Label" Margin="0,3" />
                     <TextBlock Grid.Row="7" Text="Shelf code" Style="{StaticResource FieldLabel}" />
                     <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding ShelfCode, UpdateSourceTrigger=PropertyChanged}" MaxLength="20" Margin="0,3,10,3"
-                             ToolTip="Shelf (Re-order) Code, e.g. Costco's item number (optional)" />
+                             ToolTip="Shelf (Re-order) Code, e.g. Costco's item number. Left blank: the UPC." />
                     <TextBlock Grid.Row="7" Grid.Column="2" Text="Vendor no." Style="{StaticResource FieldLabel}" />
                     <TextBox Grid.Row="7" Grid.Column="3" Text="{Binding Vendor, UpdateSourceTrigger=PropertyChanged}" Margin="0,3" ToolTip="Optional, e.g. 23 = Costco" />
                     <TextBlock Grid.Row="8" Text="Min / Max" Style="{StaticResource FieldLabel}" />

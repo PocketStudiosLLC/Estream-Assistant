@@ -8,7 +8,7 @@ using EstreamAssistant.Core.Upc;
 namespace EstreamAssistant.Core.Changes;
 
 /// <summary>
-/// Safety rules for a NEW item (mirror of New-EsItem.ps1, docs/store-pc-new-items.txt). Skipped when the barcode is
+/// Safety rules for a NEW item (mirror of New-EsItem.ps1; eStream-map.md, New Item editor). Skipped when the barcode is
 /// already in eStream (also with or without its check digit), the barcode isn't a real one, a text has characters the
 /// scripts can't type, the category doesn't exist, the price or pack size isn't valid, or stock is set (stock goes in on
 /// a stock sheet afterwards).
@@ -111,6 +111,33 @@ public static class NewItemValidator
     }
 
     /// <summary>
+    /// The categories that fit what the owner typed: a number matches the start of the category number
+    /// ("205" finds 20510), words match anywhere in the name ("chip"); "chips 205" needs both. Exact number first,
+    /// then names that start with the text, then the rest by name. Empty text = all of them.
+    /// A picked label like "CHIPS · 20510" finds that category.
+    /// </summary>
+    public static IReadOnlyList<CategoryInfo> MatchCategories(IReadOnlyList<CategoryInfo> categories, string? text)
+    {
+        var q = (text ?? "").Trim();
+        if (q.Length == 0) return categories.OrderBy(c => c.Name.Trim(), StringComparer.OrdinalIgnoreCase).ToList();
+        int dot = q.LastIndexOf('·');
+        if (dot >= 0 && int.TryParse(q[(dot + 1)..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var picked)
+            && categories.FirstOrDefault(c => c.Id == picked) is { } one)
+            return [one];
+        var words = q.Split([' ', '·', '-', ','], StringSplitOptions.RemoveEmptyEntries);
+        bool Fits(CategoryInfo c, string w)
+        {
+            var name = c.Name.Trim();
+            if (w.All(char.IsAsciiDigit) && c.Id.ToString(CultureInfo.InvariantCulture).StartsWith(w, StringComparison.Ordinal)) return true;
+            return name.Contains(w, StringComparison.OrdinalIgnoreCase);
+        }
+        return categories.Where(c => words.All(w => Fits(c, w)))
+            .OrderBy(c => c.Id.ToString(CultureInfo.InvariantCulture) == q ? 0 : c.Name.Trim().StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+            .ThenBy(c => c.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>
     /// Null when <paramref name="digits"/> can be a new item's barcode: a 4-7 digit PLU, or an 8, 12, 13 or 14 digit
     /// barcode with the right check digit (a typo is caught here, not after the item is made).
     /// </summary>
@@ -156,7 +183,7 @@ public static class NewItemValidator
 }
 
 /// <summary>
-/// newitems.csv for New-EsItem.ps1 (docs/store-pc-new-items.txt):
+/// newitems.csv for New-EsItem.ps1 (eStream-map.md, Scripts):
 /// UPC,Description,PosName,Size,CategoryID,Price,For,CaseCost,PacksPerCase,UnitsPerPack,Deposit,Levy,ShelfCode,VendorID,Min,Max
 /// Blank = leave eStream's default. Texts never hold commas or quotes (NewItemValidator), so nothing is quoted.
 /// UTF-8 without BOM, CRLF.
@@ -270,7 +297,7 @@ public sealed class MockNewItemExecutor(IItemRepository repo, string? resultsFol
 }
 
 /// <summary>
-/// The real script on the store PC: New-EsItem.ps1 -Path newitems.csv [-DryRun] (docs/store-pc-new-items.txt).
+/// The real script on the store PC: New-EsItem.ps1 -Path newitems.csv [-DryRun] (eStream-map.md, Scripts).
 /// Ends with a RESULT line naming its results CSV (UPC,Description,Changes,Status,Message). The CSV goes to the app's
 /// runs folder, never Inbox\.
 /// </summary>

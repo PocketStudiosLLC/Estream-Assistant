@@ -7,7 +7,7 @@ namespace EstreamAssistant.Core.Changes;
 /// <summary>
 /// The changes CSV the engine reads (TEMPLATE-changes.csv, spec 8.4):
 /// UPC,Price,For,CaseCost,Deposit,Levy,OnHand,Min,Max,Force,ShelfCode,VendorID. Empty cell = no change.
-/// ShelfCode (last, text) needs the store-PC update in docs/store-pc-shelf-code.txt; VendorID (a vendor to ADD) needs docs/store-pc-vendor.txt. Older scripts ignore both columns.
+/// ShelfCode (last, text) needs Set-EsItem.ps1 from 2026-11-30 on; VendorID (a vendor to ADD) needs the 2026-12-03 version. Older scripts ignore both columns.
 /// UTF-8 without BOM, CRLF line endings. Only the fields that really change are written.
 /// </summary>
 public static class ChangesCsv

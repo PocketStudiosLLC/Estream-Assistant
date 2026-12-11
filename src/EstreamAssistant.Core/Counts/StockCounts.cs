@@ -49,7 +49,14 @@ public sealed record StockSheetRecord
     public bool Gone { get; init; }
 }
 
-public sealed record SheetRun(bool Ok, string Message, string Output, int? SheetId = null);
+public sealed record SheetRun(bool Ok, string Message, string Output, int? SheetId = null)
+{
+    /// <summary>Set by a POST: whether eStream shows the sheet posted. Null for every other run.</summary>
+    public PostOutcome? Post { get; init; }
+}
+
+/// <summary>What a POST did, checked against eStream's database (the sheet is closed once posted).</summary>
+public enum PostOutcome { Posted, NotPosted, Unsure }
 
 /// <summary>Stock sheet operations of the engine (spec 8.2). Post is only ever called from the owner's button.</summary>
 public interface IStockSheetExecutor
@@ -327,7 +334,6 @@ public sealed class StockCounts
                               "Imports add up in eStream, so the app won't import them again.", "");
 
         var timing = (await TimingCheckAsync(rows, ct).ConfigureAwait(false)).ToList();
-        if (TwelveDigitWarning(rows) is { } twelve) timing.Add(twelve);
         foreach (var t in timing) _log?.Warn("Before making a stock sheet: " + t);
         if (!await ConfirmCreate(rows, comment, [.. notes ?? [], .. timing]).ConfigureAwait(false))
             return new(false, "Cancelled. No stock sheet was made.", "");
@@ -362,18 +368,8 @@ public sealed class StockCounts
             : run;
     }
 
-    /// <summary>
-    /// eStream's stock sheet import left out every 12-digit barcode so far (test 4: MINI BELLA MUSHROOMS 771163002506;
-    /// 2026-11-25: G.H.CRETORS 732494000524 and 732494000609); 11- and 13-digit codes import fine. The store-PC script
-    /// writes them with a leading 0 from v0.1.12's fix (docs/store-pc-fix-12-digit.txt). Until that's proven, say so up front.
-    /// </summary>
-    internal static string? TwelveDigitWarning(IReadOnlyList<CountRow> rows)
-    {
-        var twelve = rows.Where(r => r.Upc.ToString(CultureInfo.InvariantCulture).Length == 12).ToList();
-        if (twelve.Count == 0) return null;
-        return $"eStream may leave out 12-digit barcodes: {string.Join(", ", twelve.Take(3).Select(r => r.Description))}" +
-               $"{(twelve.Count > 3 ? $" and {twelve.Count - 3} more" : "")}. The app checks the sheet afterwards.";
-    }
+    // 12-digit barcodes: eStream's import dropped them until the store-PC script wrote them with a leading 0
+    // (hand-off 6, 2026-12-10: sheet 10775 imported 732494000524). The check after the sheet still catches any miss.
 
     /// <summary>
     /// The owner's message for a sheet the script made but that doesn't match the counts. Names the missing items
@@ -460,6 +456,25 @@ public sealed class StockCounts
         Raise();
     }
 
+    /// <summary>
+    /// True when every item on one of the app's sheets is a "ZZ TEST" record. Test sheets are deleted in eStream, not
+    /// posted (hand-off 6: TEST sheet 10776 was posted by mistake).
+    /// </summary>
+    public async Task<bool> OnlyTestItemsAsync(int sheetId, CancellationToken ct = default)
+    {
+        StockSheetRecord? s;
+        lock (_gate) s = _sheets.FirstOrDefault(x => x.SheetId == sheetId);
+        if (s?.CountsCsv is not { Length: > 0 } csv) return false;
+        var rows = CountsCsv.Parse(csv).Rows;
+        if (rows.Count == 0) return false;
+        foreach (var r in rows)
+        {
+            var item = (await _lookup.LookupUpcAsync(r.Upc, ct).ConfigureAwait(false)).Item;
+            if (item is null || !item.Description.TrimStart().StartsWith("ZZ TEST", StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+
     /// <summary>POST step 1: the engine's dry run (shows what would change). Changes nothing.</summary>
     public async Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct = default)
     {
@@ -475,16 +490,20 @@ public sealed class StockCounts
     /// </summary>
     public async Task<SheetRun> PostAsync(int sheetId, string typedConfirmation, bool dryRunPassed)
     {
+        static SheetRun Refused(int id, string why) => new(false, $"NOT POSTED: sheet {id} was not posted. {why}", "") { Post = PostOutcome.NotPosted };
         var blocked = PostBlockedReason(sheetId);
-        if (blocked is not null) return new(false, blocked, "");
-        if (!dryRunPassed) return new(false, "Run the post check first.", "");
+        if (blocked is not null) return Refused(sheetId, blocked);
+        if (!dryRunPassed) return Refused(sheetId, "Run the post check first.");
         if (typedConfirmation.Trim() != sheetId.ToString(CultureInfo.InvariantCulture))
-            return new(false, "The typed number doesn't match the sheet number. Nothing was posted.", "");
+            return Refused(sheetId, "The typed number doesn't match the sheet number. Nothing was posted.");
 
         _log?.Warn($"POST of stock sheet {sheetId} confirmed by the owner (typed the number).");
         // Never cancelled half-way.
-        var run = await RunEngineAsync($"POSTING sheet {sheetId}", () => _executor.PostAsync(sheetId, CancellationToken.None)).ConfigureAwait(false);
-        if (run.Ok)
+        var engine = await RunEngineAsync($"POSTING sheet {sheetId}", () => _executor.PostAsync(sheetId, CancellationToken.None)).ConfigureAwait(false);
+        // eStream closes a sheet when it's posted: that, not the script's word, says whether it worked.
+        bool? closed = _executor.IsMock ? engine.Ok : await SheetClosedAsync(sheetId).ConfigureAwait(false);
+        var run = PostVerdict(sheetId, engine, closed);
+        if (run.Post == PostOutcome.Posted)
         {
             lock (_gate)
             {
@@ -494,8 +513,47 @@ public sealed class StockCounts
             SaveRegistry();
             Raise();
         }
-        _log?.Info($"POST sheet {sheetId}: {(run.Ok ? "done" : "FAILED")}: {run.Message}");
+        _log?.Info($"POST sheet {sheetId}: {run.Post} (script {(engine.Ok ? "ok" : "failed")}, closed in eStream: {closed?.ToString() ?? "unknown"}): {run.Message}");
         return run;
+    }
+
+    /// <summary>Closed in eStream's database (posted), open, or null when it can't be read or the sheet is gone.</summary>
+    private async Task<bool?> SheetClosedAsync(int sheetId)
+    {
+        try
+        {
+            var sheets = await _lookup.Repository.GetStockSheetsAsync(includeClosed: true).ConfigureAwait(false);
+            return sheets.FirstOrDefault(s => s.Id == sheetId)?.Closed;
+        }
+        catch (Exception ex)
+        {
+            _log?.Error($"Reading sheet {sheetId} after the post failed", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The owner's plain answer after a POST: POSTED, NOT POSTED, or NOT SURE (check eStream before trying again).
+    /// <paramref name="closed"/> is the sheet's state in eStream's database afterwards (null = couldn't read it).
+    /// </summary>
+    public static SheetRun PostVerdict(int sheetId, SheetRun engine, bool? closed)
+    {
+        var why = engine.Message.Trim();
+        var (post, text) = (engine.Ok, closed) switch
+        {
+            (_, true) => (PostOutcome.Posted,
+                $"POSTED: sheet {sheetId} is posted in eStream. On hand is updated for its items." +
+                (engine.Ok ? "" : $" (The script reported a problem, but eStream shows the sheet posted: {why})")),
+            (true, null) => (PostOutcome.Posted,
+                $"POSTED: the script says sheet {sheetId} is posted (eStream's database couldn't be read to double-check it)."),
+            (true, false) => (PostOutcome.Unsure,
+                $"NOT SURE: the script says sheet {sheetId} posted, but eStream still shows it open. Check it in Stock Sheet Maintenance before trying again."),
+            (false, false) => (PostOutcome.NotPosted,
+                $"NOT POSTED: sheet {sheetId} is still open in eStream; on hand didn't change. {why}"),
+            (false, null) => (PostOutcome.Unsure,
+                $"NOT SURE: sheet {sheetId} may or may not be posted. Check it in Stock Sheet Maintenance before trying again. {why}"),
+        };
+        return engine with { Ok = post == PostOutcome.Posted, Message = text.Trim(), Post = post };
     }
 
     private async Task<SheetRun> RunEngineAsync(string what, Func<Task<SheetRun>> op)

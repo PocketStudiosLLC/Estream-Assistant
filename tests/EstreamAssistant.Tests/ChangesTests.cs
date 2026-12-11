@@ -115,7 +115,7 @@ public class ChangeCsvTests
         Assert.Contains("Shelf code", PendingChanges.ReadBackMismatch(item, v.Fields));
 
         // An old engine skips a shelf-code-only row as "No values to change": say what to do.
-        Assert.Contains("store-pc-shelf-code.txt",
+        Assert.Contains("Set-EsItem.ps1 is too old",
             PendingChanges.OldEngineShelfCode(row, new EngineResult("60410079591", "", "", "Skipped", "No values to change")));
         Assert.Null(PendingChanges.OldEngineShelfCode(row, new EngineResult("60410079591", "", "", "Skipped", "Item is inactive")));
     }

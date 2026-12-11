@@ -99,9 +99,58 @@ public sealed class CountsTests : IDisposable
         Assert.True((await c.PostDryRunAsync(id)).Ok);
         var post = await c.PostAsync(id, $" {id} ", dryRunPassed: true);
         Assert.True(post.Ok, post.Message);
+        Assert.Equal(PostOutcome.Posted, post.Post);
+        Assert.StartsWith("POSTED:", post.Message);
         Assert.Equal(25, (await repo.GetByBarcodeAsync(4011))!.OnHand);
         Assert.Contains("already posted", c.PostBlockedReason(id));
         Assert.Contains("already posted", (await c.PostAsync(id, id.ToString(), true)).Message);
+    }
+
+    [Theory]
+    // eStream's database decides: a closed sheet is posted, whatever the script said.
+    [InlineData(true, true, PostOutcome.Posted, "POSTED:")]
+    [InlineData(false, true, PostOutcome.Posted, "POSTED:")]
+    [InlineData(true, null, PostOutcome.Posted, "POSTED:")]
+    [InlineData(false, false, PostOutcome.NotPosted, "NOT POSTED:")]
+    [InlineData(true, false, PostOutcome.Unsure, "NOT SURE:")]
+    [InlineData(false, null, PostOutcome.Unsure, "NOT SURE:")]
+    public void Post_result_says_plainly_whether_the_sheet_posted(bool scriptOk, bool? closed, PostOutcome expected, string start)
+    {
+        var v = StockCounts.PostVerdict(10775, new SheetRun(scriptOk, scriptOk ? "POSTED OK" : "timed out", "out"), closed);
+        Assert.Equal(expected, v.Post);
+        Assert.Equal(expected == PostOutcome.Posted, v.Ok);
+        Assert.StartsWith(start, v.Message);
+        Assert.Contains("10775", v.Message);
+        Assert.Equal("out", v.Output);
+    }
+
+    [Fact]
+    public async Task A_sheet_of_only_test_items_is_flagged_before_posting()
+    {
+        var testD = new EstreamAssistant.Core.Models.Item { Upc = 499999000014, Description = "ZZ TEST ITEM D - DO NOT SELL", Price = 99.99m, PacksPerCase = 1, UnitsPerPack = 12 };
+        var repo = new MockItemRepository([.. MockItemRepository.SampleItems(), testD]) { Delay = TimeSpan.Zero };
+        var lookup = new ItemLookupService(repo, new NameCache(Path.Combine(_dir.Path, "t.json")));
+        var c = new StockCounts(lookup, new MockStockSheetExecutor(repo) { Delay = TimeSpan.Zero }, () => [], _dir.Path)
+        {
+            ConfirmCreate = (_, _, _) => Task.FromResult(true),
+        };
+        await c.AddAsync([new CountInput("499999000014", 1)], true);
+        var test = (await c.CreateSheetAsync(null, "")).SheetId!.Value;
+        Assert.True(await c.OnlyTestItemsAsync(test));
+
+        c.Clear();
+        await c.AddAsync([new CountInput("499999000014", 2), new CountInput("4011", 25)], true);
+        var mixed = (await c.CreateSheetAsync(null, "")).SheetId!.Value;
+        Assert.False(await c.OnlyTestItemsAsync(mixed));
+    }
+
+    [Fact]
+    public async Task A_refused_post_says_not_posted()
+    {
+        var (c, _, _) = Make();
+        var r = await c.PostAsync(12345, "12345", dryRunPassed: true);
+        Assert.Equal(PostOutcome.NotPosted, r.Post);
+        Assert.StartsWith("NOT POSTED:", r.Message);
     }
 
     [Fact]

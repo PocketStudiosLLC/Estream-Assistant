@@ -12,4 +12,9 @@ public partial class NewItemWindow : Window
         DataContext = vm;
         vm.Done += (_, _) => DialogResult = true;
     }
+
+    private void Category_FocusChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false && DataContext is NewItemViewModel vm) vm.CommitCategoryText();
+    }
 }

@@ -5,6 +5,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using System.Windows.Media.Imaging;
+using EstreamAssistant.App.Services;
 using EstreamAssistant.App.ViewModels;
 using EstreamAssistant.Core.Receipts;
 using EstreamAssistant.Core.Scanning;
@@ -41,13 +42,21 @@ public partial class MainWindow : Window
         PreviewKeyDown += OnPreviewKeyDown;
 
         vm.FocusScanBoxRequested += (_, _) => FocusScanBoxWhenIdle();
-        vm.ConfirmSave = rows => new ConfirmSaveWindow(rows, vm.ExecutorDrivesEStream) { Owner = this }.ShowDialog() == true;
-        vm.ShowNewItem = item => new NewItemWindow(item) { Owner = this }.ShowDialog() == true;
+        vm.ConfirmSave = rows => { WindowFocus.BringToFront(this); return new ConfirmSaveWindow(rows, vm.ExecutorDrivesEStream) { Owner = this }.ShowDialog() == true; };
+        vm.ShowNewItem = item => { WindowFocus.BringToFront(this); return new NewItemWindow(item) { Owner = this }.ShowDialog() == true; };
+        // eStream is left in front after a script: come back once the work is done (and nothing else started).
+        vm.BringToFrontRequested += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+        {
+            if (!vm.IsWorking) WindowFocus.BringToFront(this);
+        });
         vm.RunFinished += async (_, _) => { if (vm.History is not null) await vm.History.Refresh(); };
         Tabs.SelectionChanged += async (_, e) =>
         {
             if (e.Source == Tabs && Tabs.SelectedIndex == HistoryTab && vm.History is not null) await vm.History.Refresh();
         };
+        vm.ShowResult = (title, text, level) => Box(text, title, MessageBoxButton.OK,
+            level switch { StatusLevel.Ok => MessageBoxImage.Information, StatusLevel.Bad => MessageBoxImage.Error, _ => MessageBoxImage.Warning },
+            MessageBoxResult.OK);
         if (vm.Counts is { } counts)
         {
             counts.ConfirmAction = (title, intro, lines, ok, mustType) => ConfirmActionWindow.Ask(this, title, intro, lines, ok, mustType);
@@ -58,12 +67,15 @@ public partial class MainWindow : Window
                 var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Counts CSV (*.csv;*.txt)|*.csv;*.txt|All files|*.*", Title = "Import counts (UPC,Count)" };
                 return dlg.ShowDialog(this) == true ? dlg.FileName : null;
             };
+            counts.ShowResult = (title, text, level) => Box(text, title, MessageBoxButton.OK,
+                level switch { StatusLevel.Ok => MessageBoxImage.Information, StatusLevel.Bad => MessageBoxImage.Error, _ => MessageBoxImage.Warning },
+                MessageBoxResult.OK);
             counts.FocusCountRequested += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { CountBox.Focus(); CountBox.SelectAll(); });
         }
         if (vm.PendingReceipts is { } later)
         {
             later.Confirm = (title, text) =>
-                MessageBox.Show(this, text, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+                Box(text, title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
             // A new question: the barcode box when it wants a barcode, else the number box.
             later.FocusAnswerRequested += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
@@ -93,7 +105,7 @@ public partial class MainWindow : Window
         {
             reports.PickSaveFile = name => PickCsvSaveFile(vm, name, "Export report");
             reports.PrintReport = r => ReportPrinter.Print(this, r);
-            reports.Confirm = text => MessageBox.Show(this, text, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            reports.Confirm = text => Box(text, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
             reports.ConfirmAction = (title, intro, lines, ok, mustType) => ConfirmActionWindow.Ask(this, title, intro, lines, ok, mustType);
             ReportGrid.AutoGeneratingColumn += OnReportColumn;
             ReportGrid.MouseDoubleClick += async (_, e) =>
@@ -122,7 +134,7 @@ public partial class MainWindow : Window
         DragLeave += (_, _) => DropOverlay.Visibility = Visibility.Collapsed;
         Drop += OnDrop;
         vm.Confirm = (title, text) =>
-            MessageBox.Show(this, text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            Box(text, title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
         vm.Feed.CollectionChanged += OnFeedChanged;
         vm.ChatStreamed += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Background, FeedScroll.ScrollToEnd);
         vm.FocusChatBoxRequested += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
@@ -367,7 +379,7 @@ public partial class MainWindow : Window
     {
         if (_vm.Issues is not { } issues)
         {
-            MessageBox.Show(this, "The bug list isn't available.", "eStream Assistant", MessageBoxButton.OK, MessageBoxImage.Information);
+            Box("The bug list isn't available.", "eStream Assistant", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         new BugsWindow(issues) { Owner = this }.ShowDialog();
@@ -496,4 +508,10 @@ public partial class MainWindow : Window
         return d as T;
     }
 
+    /// <summary>A message box in front of eStream (the scripts leave eStream in front).</summary>
+    private MessageBoxResult Box(string text, string title, MessageBoxButton buttons, MessageBoxImage image, MessageBoxResult result = MessageBoxResult.None)
+    {
+        WindowFocus.BringToFront(this);
+        return MessageBox.Show(this, text, title, buttons, image, result);
+    }
 }

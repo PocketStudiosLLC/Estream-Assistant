@@ -205,8 +205,9 @@ public sealed partial class MainViewModel : ObservableObject
                 // Say which rows, so Claude can't mix this SAVE up with an earlier one (test 2, B5).
                 _chat.AddContextNote($"[SAVE pressed at {DateTime.Now:HH:mm}: stopped at the check, NOTHING saved] {dry.Summary} Rows: {RowsNote(_pending.Rows)}");
                 _log.Info($"SAVE stopped at the check, nothing saved. {dry.Summary} Rows: {RowsNote(_pending.Rows)}");
-                Add(FeedKind.Error, dry.Summary + " Nothing was saved. Fix or remove the rows marked in the list, then press SAVE again.",
+                Add(FeedKind.Error, "NOT SAVED. " + dry.Summary + " Nothing was saved. Fix or remove the rows marked in the list, then press SAVE again.",
                     issueDetails: ProblemRows(_pending.Rows));
+                ShowHeadline(SaveHeadline.CheckFailed(_pending.Rows));
                 return;
             }
             _chat.AddContextNote($"[SAVE pressed at {DateTime.Now:HH:mm}: check passed, asking the owner] {dry.Summary}");
@@ -230,7 +231,9 @@ public sealed partial class MainViewModel : ObservableObject
         if (_pending.Labels is { Count: > 0 } lq)
             after += $" {lq.Count} shelf label{(lq.Count == 1 ? "" : "s")} to print (Reports > Shelf labels to print)"
                      + (newLabels > 0 ? $", {newLabels} new." : ".");
-        Add(r.Ok ? FeedKind.App : FeedKind.Error, after, issueDetails: ProblemRows(_pending.Rows));
+        var headline = SaveHeadline.After(r, _pending.Rows);
+        Add(r.Ok ? FeedKind.App : FeedKind.Error, headline.Title + ". " + after, issueDetails: ProblemRows(_pending.Rows));
+        if (headline.Level != ResultLevel.Good) ShowHeadline(headline);
         _chat.AddContextNote($"[SAVE at {DateTime.Now:HH:mm}: saved by the owner] {r.Summary} Rows: {RowsNote(rows)}");
         RefreshPending();
         // The item card may show old values now.
@@ -238,6 +241,12 @@ public sealed partial class MainViewModel : ObservableObject
             await LookupUpcAsync(CurrentItem.UpcText, fromScan: false);
         RunFinished?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>A result the owner must see, in its own window in front of eStream (set by the main window).</summary>
+    public Action<string, string, StatusLevel>? ShowResult { get; set; }
+
+    private void ShowHeadline(SaveHeadline h) =>
+        ShowResult?.Invoke(h.Title, h.Text, h.Level switch { ResultLevel.Good => StatusLevel.Ok, ResultLevel.Warn => StatusLevel.Warn, _ => StatusLevel.Bad });
 
     /// <summary>For the Bugs list: each row that didn't work, with the engine's reason (one per line).</summary>
     internal static string ProblemRows(IReadOnlyList<ChangeRow> rows) => string.Join("\n", rows
@@ -315,7 +324,11 @@ public sealed partial class MainViewModel : ObservableObject
         _workTimer.Stop();
         IsWorking = false;
         RunFinished?.Invoke(this, EventArgs.Empty);
+        BringToFrontRequested?.Invoke(this, EventArgs.Empty);
     }
+
+    /// <summary>Work in eStream is done (or a question follows): the window comes back in front of eStream.</summary>
+    public event EventHandler? BringToFrontRequested;
 
     /// <summary>At startup, after a save that never finished (spec 10). Nothing is re-applied.</summary>
     public void ReportInterruptedSave(InterruptedSave s)

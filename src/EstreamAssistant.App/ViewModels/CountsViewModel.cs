@@ -86,6 +86,8 @@ public sealed partial class CountsViewModel : ObservableObject
     public Func<string?> PickCsvFile { get; set; } = () => null;
     /// <summary>Set by the window: confirm-and-type dialog (title, intro, lines, ok text, text to type or null).</summary>
     public Func<string, string, IReadOnlyList<string>, string, string?, string?> ConfirmAction { get; set; } = (_, _, _, _, _) => null;
+    /// <summary>A result the owner must see (title, text, level), e.g. whether a POST worked.</summary>
+    public Action<string, string, StatusLevel> ShowResult { get; set; } = (_, _, _) => { };
     /// <summary>Set by the window: ask for a number (sheet number from eStream).</summary>
     public Func<string, string, int?> AskNumber { get; set; } = (_, _) => null;
 
@@ -223,7 +225,13 @@ public sealed partial class CountsViewModel : ObservableObject
 
         var check = await Task.Run(() => _counts.PostDryRunAsync(id));
         CheckOutput = check.Output.Trim();
-        if (!check.Ok) { Status = "Post check failed: " + check.Message; ReportIssue($"Post check, sheet {id}", check); return; }
+        if (!check.Ok)
+        {
+            Status = $"NOT POSTED: the post check failed. {check.Message}";
+            ReportIssue($"Post check, sheet {id}", check);
+            ShowResult($"Sheet {id} NOT posted", $"Sheet {id} was NOT posted. On hand didn't change.\n\nThe check before posting failed:\n{check.Message}", StatusLevel.Bad);
+            return;
+        }
 
         var lines = check.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Take(400).ToList();
         var intro = (_counts.IsMock
@@ -231,6 +239,8 @@ public sealed partial class CountsViewModel : ObservableObject
                 : "Posting sets eStream's on-hand for every item on this sheet. THERE IS NO UNDO. Don't touch the mouse or keyboard while it posts. ")
             + (_counts.IsFirstRealPost ? "This is the FIRST real post from this app: do it with someone watching eStream. " : "")
             + $"To confirm, type the sheet number {id}.";
+        if (await _counts.OnlyTestItemsAsync(id))
+            intro = $"⚠ THIS SHEET HOLDS ONLY ZZ TEST ITEMS. Test sheets are DELETED in eStream, not posted. Press Cancel unless you really mean to post it. " + intro;
         var typed = ConfirmAction($"Post sheet {id}?", intro, lines, $"POST sheet {id}", id.ToString(CultureInfo.InvariantCulture));
         if (typed is null) { Status = $"Not posted. Sheet {id} is still open."; return; }
 
@@ -238,6 +248,13 @@ public sealed partial class CountsViewModel : ObservableObject
         Status = run.Message;
         CheckOutput = run.Output.Trim();
         ReportIssue($"Post sheet {id}", run);
+        var (title, level) = run.Post switch
+        {
+            PostOutcome.Posted => ($"Sheet {id} POSTED", StatusLevel.Ok),
+            PostOutcome.NotPosted => ($"Sheet {id} NOT posted", StatusLevel.Bad),
+            _ => ($"Sheet {id}: check eStream", StatusLevel.Warn),
+        };
+        ShowResult(title, run.Message, level);
     }
 
     /// <summary>A failed engine run goes on the Bugs list, with the script output.</summary>

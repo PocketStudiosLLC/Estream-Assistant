@@ -9,6 +9,14 @@ namespace EstreamAssistant.App.ViewModels;
 
 public sealed record CodeOption(int Code, string Label);
 
+/// <summary>A category in the New item form's list. The text is what the box shows once it's picked.</summary>
+public sealed record CategoryOption(CategoryInfo Info)
+{
+    public string Label { get; } = $"{Info.Name.Trim()} · {Info.Id.ToString(CultureInfo.InvariantCulture)}";
+    public string Dept { get; } = Info.DeptName.Trim().Length > 0 ? Info.DeptName.Trim() : "";
+    public override string ToString() => Label;
+}
+
 /// <summary>
 /// The New item form: every value filled in from what the app knows (the receipt line, similar items, the pricing
 /// rule). "Add to changes" puts it in Pending changes; nothing changes in eStream until SAVE.
@@ -30,13 +38,16 @@ public sealed partial class NewItemViewModel : ObservableObject
         var spec = draft.Spec;
         Barcode = EstreamAssistant.Core.Upc.UpcNormalizer.Normalize(r.Upc).TrimStart('0');
         BarcodeProblem = NewItemValidator.BarcodeProblem(EstreamAssistant.Core.Upc.UpcNormalizer.Normalize(r.Upc)) ?? "";
-        Categories = [new CategoryInfo(0, "(pick a category)", 0, "", 0), .. categories.OrderBy(c => c.Name.Trim(), StringComparer.OrdinalIgnoreCase)];
+        _allCategories = categories.GroupBy(c => c.Id).Select(g => new CategoryOption(g.First())).ToList();
+        _byId = _allCategories.ToDictionary(c => c.Info.Id);
         Deposits = [new CodeOption(0, "0 · none"), .. codes.Deposits.Select(d => new CodeOption(d.Code, $"{d.Code} · {d.Description.Trim()} ({d.Amount.ToString("C2", Ca)})"))];
         Levies = [new CodeOption(0, "0 · none"), .. codes.Levies.Select(l => new CodeOption(l.Code, $"{l.Code} · {l.Description.Trim()} ({l.Amount.ToString("C2", Ca)})"))];
         _description = spec.Description;
         _posName = spec.PosName;
         _size = spec.Size;
-        _category = Categories.FirstOrDefault(c => c.Id == spec.CategoryId) ?? Categories[0];
+        _category = _byId.GetValueOrDefault(spec.CategoryId);
+        _categoryText = _category?.Label ?? "";
+        CategoryChoices = new(Options(""));
         _price = r.Price is decimal p ? p.ToString("0.00", CultureInfo.InvariantCulture) : "";
         _for = (r.For ?? 1).ToString("0", CultureInfo.InvariantCulture);
         _caseCost = (r.CaseCost ?? 0).ToString("0.00", CultureInfo.InvariantCulture);
@@ -55,7 +66,10 @@ public sealed partial class NewItemViewModel : ObservableObject
 
     public string Barcode { get; }
     public string BarcodeProblem { get; }
-    public IReadOnlyList<CategoryInfo> Categories { get; }
+    private readonly List<CategoryOption> _allCategories;
+    private readonly Dictionary<int, CategoryOption> _byId;
+    /// <summary>The categories that fit what's typed in the Category box (number or part of the name).</summary>
+    public System.Collections.ObjectModel.ObservableCollection<CategoryOption> CategoryChoices { get; }
     public IReadOnlyList<CodeOption> Deposits { get; }
     public IReadOnlyList<CodeOption> Levies { get; }
     public IReadOnlyList<string> Notes { get; }
@@ -64,7 +78,9 @@ public sealed partial class NewItemViewModel : ObservableObject
     [ObservableProperty] private string _description;
     [ObservableProperty] private string _posName;
     [ObservableProperty] private string _size;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(RuleLabel))] private CategoryInfo _category;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(RuleLabel))] private CategoryOption? _category;
+    [ObservableProperty] private string _categoryText;
+    [ObservableProperty] private bool _categoryListOpen;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CostText))] private string _price;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CostText))] private string _for;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CostText))] private string _caseCost;
@@ -86,7 +102,42 @@ public sealed partial class NewItemViewModel : ObservableObject
 
     public string Title => $"New item · barcode {Barcode}";
 
-    public string RuleLabel => "Price from cost (" + _ruleFor(Category.Id == 0 ? null : Category).Label + ")";
+    public string RuleLabel => "Price from cost (" + _ruleFor(PickedCategory()?.Info).Label + ")";
+
+    private IEnumerable<CategoryOption> Options(string text) =>
+        NewItemValidator.MatchCategories(_allCategories.Select(c => c.Info).ToList(), text).Select(c => _byId[c.Id]);
+
+    /// <summary>Typing in the Category box: the list shows only what fits; a whole category number picks it.</summary>
+    partial void OnCategoryTextChanged(string value)
+    {
+        if (Category is not null && value == Category.Label) return;
+        var fits = Options(value).ToList();
+        CategoryChoices.Clear();
+        foreach (var c in fits) CategoryChoices.Add(c);
+        var exact = fits.FirstOrDefault(c => c.Info.Id.ToString(CultureInfo.InvariantCulture) == value.Trim());
+        if (exact is not null) Category = exact;
+        CategoryListOpen = value.Trim().Length > 0 && fits.Count > 0;
+        OnPropertyChanged(nameof(RuleLabel));
+    }
+
+    /// <summary>Leaving the Category box: it shows the picked category's full name (or stays as typed if none fits).</summary>
+    public void CommitCategoryText()
+    {
+        CategoryListOpen = false;
+        if (PickedCategory() is not { } c) return;
+        Category = c;
+        CategoryText = c.Label;
+    }
+
+    /// <summary>The picked category, or the one the typed text names (a number, or a name only one category has).</summary>
+    private CategoryOption? PickedCategory()
+    {
+        if (Category is not null && (CategoryText.Trim().Length == 0 || CategoryText == Category.Label)) return Category;
+        var fits = Options(CategoryText).ToList();
+        return fits.FirstOrDefault(c => c.Info.Id.ToString(CultureInfo.InvariantCulture) == CategoryText.Trim()
+                                        || string.Equals(c.Info.Name.Trim(), CategoryText.Trim(), StringComparison.OrdinalIgnoreCase))
+               ?? (fits.Count == 1 ? fits[0] : null);
+    }
 
     /// <summary>Cost of one item as sold and the margin at the typed price.</summary>
     public string CostText
@@ -109,7 +160,7 @@ public sealed partial class NewItemViewModel : ObservableObject
         if (!Dec(Packs, out var p) || p < 1 || !Dec(Units, out var u) || u < 1) { Message = "Type the packs per case and units per pack first."; return; }
         int qty = int.TryParse(For, out var f) && f >= 1 ? f : 1;
         var unit = PricingCalculator.SellCost(cc, p, u, 0);
-        var rule = _ruleFor(Category.Id == 0 ? null : Category);
+        var rule = _ruleFor(PickedCategory()?.Info);
         var r = rule.Calculate(unit * qty, _endings);
         Price = r.Price.ToString("0.00", CultureInfo.InvariantCulture);
         Message = "";
@@ -133,7 +184,8 @@ public sealed partial class NewItemViewModel : ObservableObject
 
     public (ChangeRequest? Request, string? Error) ToRequest()
     {
-        if (Category.Id == 0) return (null, "Pick a category.");
+        if (PickedCategory() is not { } category)
+            return (null, CategoryText.Trim().Length == 0 ? "Pick a category: type its number or part of its name." : "Pick one category from the list.");
         if (!Dec(Price, out var price) || price <= 0) return (null, "Type the price, like 4.79.");
         if (!int.TryParse(For.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var forQty) || forQty < 1) return (null, "For must be a whole number, like 1 or 2.");
         if (!Dec(CaseCost, out var caseCost) || caseCost < 0) return (null, "Case cost must be a number (0 if you don't know it).");
@@ -166,7 +218,7 @@ public sealed partial class NewItemViewModel : ObservableObject
                 Description = Description.Trim().ToUpperInvariant(),
                 PosName = PosName.Trim().ToUpperInvariant(),
                 Size = Size.Trim().ToUpperInvariant(),
-                CategoryId = Category.Id,
+                CategoryId = category.Info.Id,
                 PacksPerCase = packs,
                 UnitsPerPack = units,
             },

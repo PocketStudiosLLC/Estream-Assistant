@@ -115,7 +115,7 @@ public sealed class NewItemsTests : IDisposable
         var (p, _, _, _) = Make(withMaker: false);
         var o = Assert.Single(await p.StageAsync([New()]));
         Assert.False(o.Staged);
-        Assert.Contains("store-pc-new-items.txt", o.Message);
+        Assert.Contains("New-EsItem.ps1", o.Message);
     }
 
     [Fact]
@@ -298,5 +298,58 @@ public sealed class NewItemsTests : IDisposable
         Assert.Contains("\"already_in_estream\":true", (await tools.ExecuteAsync(ChatTools.NewItemDraft, In("""{"upc":"60410079591","name":"lays","case_cost":null,"units_per_pack":null,"size":null,"packs_per_case":null,"price":null,"for":null,"category_id":null,"deposit":null,"levy":null,"shelf_code":null,"vendor_id":null}"""))).Json);
         Assert.False(ChatTools.All.Single(t => t.Name == ChatTools.MakeNewItem).Strict);
         Assert.False(ChatTools.All.Single(t => t.Name == ChatTools.NewItemDraft).Strict);
+    }
+
+    [Fact]
+    public void Category_is_found_by_number_or_name()
+    {
+        List<CategoryInfo> cats =
+        [
+            new(20510, "CHIPS", 1, "GROCERY", 30), new(20, "SOFT DRINKS", 2, "BEVERAGE", 25),
+            new(205, "CHIP DIP", 1, "GROCERY", 30), new(310, "POTATO CHIPS BULK", 1, "GROCERY", 30), new(40, "CANDY", 1, "GROCERY", 35),
+        ];
+        IEnumerable<int> Ids(string q) => NewItemValidator.MatchCategories(cats, q).Select(c => c.Id);
+
+        Assert.Equal([20, 205, 20510], Ids("20"));          // number: start of the category number; exact first
+        Assert.Equal(20510, Ids("20510").Single());
+        Assert.Equal([205, 20510, 310], Ids("chip"));       // name: anywhere, starts-with first
+        Assert.Equal([20510], Ids("chips 205"));            // both words must fit
+        Assert.Equal([310], Ids("potato"));
+        Assert.Equal([20510], Ids("CHIPS · 20510"));        // the picked label
+        Assert.Equal(5, Ids("  ").Count());
+        Assert.Empty(Ids("zzz"));
+    }
+
+    [Fact]
+    public async Task A_new_item_without_a_shelf_code_gets_its_upc()
+    {
+        // Owner's rule (hand-off 6): eStream won't keep a blank shelf code, and "New Item <UPC>" is its own default.
+        var (p, _, _, _) = Make();
+        var o = Assert.Single(await p.StageAsync([New() with { ShelfCode = null }]));
+        Assert.True(o.Staged, o.Message);
+        Assert.Equal("777777000013", p.Rows.Single().Request.ShelfCode);
+        Assert.Contains(p.Rows.Single().Fields, f => f.Field == ChangeField.ShelfCode && f.New == "777777000013");
+    }
+
+    [Fact]
+    public void Save_results_start_with_saved_or_not_saved()
+    {
+        ChangeRow Row(RowStatus s, string msg) => new()
+        {
+            Upc = 1, Description = "ZZ TEST ITEM D", Request = new ChangeRequest { Upc = "1" }, Fields = [], Status = s, Message = msg,
+        };
+        var check = SaveHeadline.CheckFailed([Row(RowStatus.Failed, "The Type list didn't close")]);
+        Assert.Equal("NOT SAVED", check.Title);
+        Assert.StartsWith("NOT SAVED. Nothing in eStream was changed.", check.Text);
+        Assert.Contains("The Type list didn't close", check.Text);
+        Assert.Equal(ResultLevel.Bad, check.Level);
+
+        Assert.Equal("SAVED", SaveHeadline.After(new SaveRecord(true, DateTime.Now, "", 2, 0, 0, 0), []).Title);
+        Assert.Equal("NOT SAVED", SaveHeadline.After(new SaveRecord(false, DateTime.Now, "", 0, 0, 1, 0), [Row(RowStatus.Failed, "x")]).Title);
+        var part = SaveHeadline.After(new SaveRecord(false, DateTime.Now, "", 0, 1, 0, 0),
+            [Row(RowStatus.Unverified, "Item made but NOT priced: Item List reload failed")]);
+        Assert.Equal("NOT ALL SAVED", part.Title);
+        Assert.Contains("fix it in eStream before selling it", part.Text);
+        Assert.Equal(ResultLevel.Warn, part.Level);
     }
 }

@@ -1,17 +1,28 @@
 # To test
 
 Everything below is built but hasn't been tried for real yet. Most of it needs the store PC.
-The old store-PC test plans (docs/test2-5.txt) were removed in v0.1.12; their results are below.
+Old store-PC hand-offs and reports are removed once done; their results are below and their facts are in eStream-map.md.
 
-## v2.2.0: new items + 12-digit stock sheet fix (store PC: docs/store-pc-new-items.txt)
-- [ ] Part 1: 12-digit fix in New-EsStockSheet.ps1 (docs/store-pc-fix-12-digit.txt). Sheets 10770-10774 (Dec 2 and 9)
-      still lost every 12-digit barcode (Jones sodas, spinach dip, spring mix).
-- [ ] Part 2: New-EsItem.ps1 written; Set-EsItem.ps1 gets -PacksPerCase/-UnitsPerPack.
-- [ ] Part 3: TEST item C 2999990000030 dry run + save, values and taxes read back.
-- [ ] Part 4: TEST item D 499999000014 (12 digits) made from the Building tab, then a 12-digit stock sheet (deleted).
-- [ ] Part 5: TEST item E 2999990000047 made from the chat (No first, then Yes).
-- [ ] Taxes follow the category's department (owner's rule): eStream by itself, or the script sets them? (handoff6-report.txt)
-- [ ] Vendor test 2b from handoff5.txt (re-add vendor 164 to TEST item A).
+## v2.2.0: new items + 12-digit stock sheet fix (store PC, 2026-12-10; facts now in eStream-map.md)
+- [x] 12-digit fix in New-EsStockSheet.ps1 (leading 0; sheets 10775 and 10776 imported 12-digit items).
+- [x] New-EsItem.ps1 written; Set-EsItem.ps1 has -PacksPerCase/-UnitsPerPack; TEST items C, D, E, F made from the
+      script, the Building tab and the chat. Taxes come from the category's department by themselves (checked in the DB).
+- [x] Vendor test 2b (vendor 164 on TEST A): Saved; the new VendorItems row takes the item's shelf code.
+- [ ] One clean real new-item save showing the last two store fixes: the .NET "Cannot find column BarCode" handling
+      (Continue + 2-try Item List reload) and the UPC as shelf code. Every save so far ended "made but NOT priced"
+      or Unverified, and was finished by hand with Set-EsItem.
+- [ ] Store PC: after a post, close the Stock Sheet screen (it makes Set-EsItem refuse: "An item editor is already open").
+- [ ] Owner: TEST A and B were found INACTIVE (not by the owner); sheet 10771 was opened around 13:18 (not by the
+      owner); owner sheet 10749 has 0 lines. Worth a look in eStream.
+
+## v2.2.1 (store PC: docs/store-pc-todo.txt)
+- [ ] One clean real new item from the app (TEST G 2999990000061): shelf code = its UPC, Saved, no "NOT priced".
+- [ ] SAVE results: NOT SAVED / NOT ALL SAVED window in front of eStream; SAVED line in the chat feed.
+- [ ] The app comes back in front of eStream after work and before every question.
+- [ ] Category box: type a number or part of a name.
+- [ ] Receipt matches: no suggestion more than $3 (or 15%) from the receipt price.
+- [ ] Posting a sheet of only ZZ TEST items warns first; the post result says POSTED / NOT POSTED / NOT SURE.
+- [ ] The chat's Yes/No answers are both in the app log.
 
 ## With a real API key
 - [ ] Settings → Test connection works.
@@ -62,7 +73,7 @@ The old store-PC test plans (docs/test2-5.txt) were removed in v0.1.12; their re
 - [x] Engine calls show in the app log with exit code and time.
 
 ## Phase C features: tested on the store PC in test 2 (v0.1.6, 2026-11-23), all passed
-Report: `complete/` (gitignored). Price batch import/apply, item editor SAVE, receipt → stock sheet → POST,
+Price batch import/apply, item editor SAVE, receipt → stock sheet → POST,
 label queueing, the large-change stop and Claude asking before receipt_stock_sheet all worked on the TEST items.
 Timings: batch import ~16 s + 9 s/line, apply ~22 s; item editor ~14 s check + ~19 s save per item.
 
@@ -87,7 +98,7 @@ rewritten until Save, GM note on 1 × 1 items, double full stop, 12-digit barcod
       TEST labels ("2 for" price on the label?), HAAGEN DAZS 5 for $9.35, CUCMBER LAYS in pending batches.
 - [ ] Owner hands-on: scanner, drag and drop, phone photos, print, scaling, a real invoice.
 - [x] 12-digit barcodes on stock sheets: confirmed dropped by eStream's import (issues.txt 2026-11-25, sheet 10768,
-      both G.H.CRETORS items). Fix to try on the store PC: `docs/store-pc-fix-12-digit.txt`.
+      both G.H.CRETORS items). Fixed on the store PC 2026-12-10 (leading 0).
 
 ## v0.1.10: owner feedback
 - [ ] Select and copy text in a chat message; Copy chat pastes the whole chat; mouse wheel still scrolls the chat.
@@ -101,8 +112,7 @@ rewritten until Save, GM note on 1 × 1 items, double full stop, 12-digit barcod
 - [ ] Reports > Colors: red / yellow / green on On hand (and System/Counted on a stock sheet).
 
 ## v0.1.12: owner feedback (issues.txt 2026-11-25)
-- [ ] Store PC: run `docs/store-pc-fix-12-digit.txt` (leading 0 on 12-digit barcodes in New-EsStockSheet.ps1).
-      Then remove the 12-digit warning (`StockCounts.TwelveDigitWarning`) if it works.
+- [x] Store PC: leading 0 on 12-digit barcodes in New-EsStockSheet.ps1 (2026-12-10); the 12-digit warning is removed.
 - [ ] A wrong sheet says "Sheet N is wrong. DON'T post it. Missing: <item names>."
 - [ ] Receipt replies and line warnings are short ("Line 4: scan the POPCORN 220 g barcode.").
 
