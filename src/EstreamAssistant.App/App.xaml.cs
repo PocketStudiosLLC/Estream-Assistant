@@ -229,7 +229,7 @@ public partial class App : Application
         settingsVm.ConfirmAction = q => MessageBox.Show(window, q, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
         settingsVm.ApplyMuseMcp = () => settings.MuseMcpEnabled
             ? _mcpHost.StartAsync(museMcp, settings.MuseMcpAddress, settings.MuseMcpPort, MuseMcpHost.GetOrCreateToken(mcpTokenFile))
-            : _mcpHost.StopAsync();
+            : _mcpHost.StopAsync(settings.MuseMcpPort);
         if (settings.MuseMcpEnabled) _ = settingsVm.ApplyMuseMcp();
 
         await mainVm.InitializeAsync();
@@ -553,7 +553,7 @@ public partial class App : Application
     {
         _log?.Info("Exiting.");
         _closing.Cancel();
-        try { _mcpHost?.StopAsync().Wait(TimeSpan.FromSeconds(3)); } catch (AggregateException) { }
+        try { _mcpHost?.StopAsync(removeHttps: false).Wait(TimeSpan.FromSeconds(3)); } catch (AggregateException) { }
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

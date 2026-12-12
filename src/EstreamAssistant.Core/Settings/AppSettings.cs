@@ -95,7 +95,11 @@ public sealed class AppSettings
     /// </summary>
     public bool MuseMcpEnabled { get; set; }
     public int MuseMcpPort { get; set; } = 8765;
-    /// <summary>Where it listens: empty = this PC's Tailscale address (100.x), "localhost" = this PC only, or one IP.</summary>
+    /// <summary>
+    /// Where it listens. Empty = localhost, published by Tailscale HTTPS (tailscale serve) as https://&lt;pc&gt;.&lt;tailnet&gt;.ts.net,
+    /// which Muse needs (it won't send its key to a raw http IP). "tailscale" = plain http on the 100.x address,
+    /// "localhost" = this PC only, or one IP of this PC.
+    /// </summary>
     public string MuseMcpAddress { get; set; } = "";
 
     /// <summary>The folder the last CSV was saved to (Export buttons open there). Empty = Downloads.</summary>

@@ -1346,7 +1346,7 @@
                                 <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0" FontSize="13"
                                            Text="Muse only gets copies: items, stock, margins, vendors, specials, price batches and stock sheets, plus a README.txt that explains them. Nothing Muse does changes eStream." />
 
-                                <!-- Muse's live receipt check (MCP, musemcp.txt): read-only, token, Tailscale only -->
+                                <!-- Muse's live receipt check (MCP, musemcp.txt): read-only, token, Tailscale HTTPS -->
                                 <TextBlock Text="MUSE RECEIPT CHECK (LIVE)" Style="{StaticResource SectionTitle}" Margin="0,16,0,4" />
                                 <CheckBox Content="Let Muse check receipts and stock sheets live (read-only)" IsChecked="{Binding MuseMcpEnabled}" Margin="0,2,0,6"
                                           ToolTip="Muse can ask which receipts are saved, on a stock sheet, posted or missing items. It can't change anything. Press Save settings to apply." />
@@ -1355,7 +1355,7 @@
                                     <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
                                     <TextBlock Text="Address" Style="{StaticResource FieldLabel}" />
                                     <TextBox Grid.Column="1" Margin="0,4" Text="{Binding MuseMcpAddress}" FontSize="13"
-                                             ToolTip="Leave empty for this PC's Tailscale address (100.x). &quot;localhost&quot; = this PC only." />
+                                             ToolTip="Leave empty: Tailscale HTTPS (https://this-pc.your-tailnet.ts.net), which Muse needs. &quot;tailscale&quot; = plain http on the 100.x address, &quot;localhost&quot; = this PC only." />
                                     <TextBlock Grid.Row="1" Text="Port" Style="{StaticResource FieldLabel}" />
                                     <TextBox Grid.Row="1" Grid.Column="1" Margin="0,4" Width="80" HorizontalAlignment="Left" Text="{Binding MuseMcpPort}"
                                              ToolTip="Default 8765" />

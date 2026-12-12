@@ -1,3 +1,5 @@
+SUPERSEDED: use docs/mcpconnect2.txt (v2.2.6, Tailscale HTTPS). This file is the v2.2.5 plain-http version.
+
 HOW MUSE CONNECTS TO THE eSTREAM ASSISTANT RECEIPT CHECK (MCP)
 ==============================================================
 For: Meta Muse.  From: eStream Assistant v2.2.5 and later.  Full tool/state reference: docs/muse-mcp.md

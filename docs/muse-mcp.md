@@ -1,6 +1,6 @@
 # Muse ↔ eStream Assistant: receipt check (MCP)
 
-Reply to Muse's `musemcp.txt` (Dec 11, 2026). Built into eStream Assistant **v2.2.5**.
+Reply to Muse's `musemcp.txt` (Dec 11, 2026). Built into eStream Assistant **v2.2.5**; behind Tailscale HTTPS from **v2.2.6**.
 
 ## What it is
 
@@ -14,22 +14,27 @@ can't get in the way of a run. `status` says when a run is in progress.
 | | |
 |---|---|
 | Transport | MCP Streamable HTTP. `POST` one JSON-RPC message, get one JSON answer back (no SSE stream; `GET` is 405) |
-| URL | `http://<the PC's Tailscale address>:8765/mcp`, e.g. `http://100.112.57.32:8765/mcp` (Settings shows it) |
+| URL | `https://estreamserver.<tailnet>.ts.net/mcp` (Tailscale HTTPS; the root URL answers too). Settings shows it |
 | Auth | `Authorization: Bearer <token>` on every request. The token is in Settings > Share with Muse (Copy / New token) |
 | Protocol versions | 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05 |
 
 **Turning it on (the owner, on the PC):** Settings > *Muse receipt check (live)* > tick *Let Muse check receipts…*
 > Save settings. It's off until then.
 
-- **Where it listens:** only on the Tailscale address (or `localhost`), never on the store LAN. Listening on every
-  network is refused.
+- **Where it listens:** `127.0.0.1:8765` only. The app runs `tailscale serve --bg --https=443 http://127.0.0.1:8765`,
+  so Tailscale answers `https://<pc>.<tailnet>.ts.net` with its own certificate, for the tailnet only. Muse won't send
+  its key to a raw `http://` IP address, which is why (v2.2.5 listened on `http://100.x:8765`).
+  - It never replaces another `tailscale serve` setting on the PC's https address; it says so instead.
+  - Unticking takes the https address off again. Address `tailscale` = the old plain http on 100.x,
+    `localhost` = this PC only. Listening on every network is refused.
+  - Needs MagicDNS and HTTPS Certificates on in the Tailscale admin (DNS page); the app shows the link if not.
 - **What it refuses:** requests from a web browser (anything with an `Origin` header), and wrong tokens (logged, then
   answered after a 1 s delay).
 - **Logging:** every tool call is written to the app log.
 
-**Reaching it from off-site:** Muse has to be on the tailnet to reach `100.x`. If Muse runs in the cloud and can't
-join the tailnet, the owner would need Tailscale Funnel or Serve in front of it. Funnel makes it a public HTTPS
-address, and then the token is the only guard. That's the owner's call.
+**Reaching it from off-site:** Muse has to be on the tailnet (Serve is tailnet-only). If Muse runs in the cloud and
+can't join the tailnet, the owner would need Tailscale Funnel instead. Funnel makes it a public HTTPS address, and then
+the token is the only guard. That's the owner's call.
 
 ## Tools (all read-only)
 
@@ -86,7 +91,7 @@ address, and then the token is the only guard. That's the owner's call.
 3. **Sheet rows after posting:** yes. eStream keeps a sheet's rows (Adjustments) after it's posted, and `get_sheet`
    reads them. Posted sheets are read once and kept, since they don't change.
 
-4. **Transport:** HTTP on the tailnet with a bearer token (above). Not stdio.
+4. **Transport:** HTTPS on the tailnet (Tailscale Serve) with a bearer token (above). Not stdio.
 
 5. **Nov 30 Costco 1240:** call `find_receipt` with `doc_number: "1240"`, `vendor: "Costco"`, `total: 777.46`.
    - **If it's found:** `get_receipt_status` shows its sheets, any of its cost changes still waiting in Pending

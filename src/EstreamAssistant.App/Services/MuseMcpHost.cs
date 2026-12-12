@@ -17,10 +17,13 @@ namespace EstreamAssistant.App.Services;
 /// <summary>
 /// Serves <see cref="MuseMcpServer"/> over HTTP (MCP "streamable HTTP", plain JSON answers) so Meta Muse can check
 /// receipts from off-site over Tailscale (musemcp.txt). Off unless turned on in Settings. Every request needs the token;
-/// it only listens on the Tailscale address (or localhost), never on every network the PC is on; browsers are refused.
+/// browsers are refused. By default it listens on localhost only and Tailscale's HTTPS (tailscale serve) answers
+/// https://&lt;pc&gt;.&lt;tailnet&gt;.ts.net for it: Muse won't send its key to a raw http IP address.
 /// </summary>
-public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
+public sealed class MuseMcpHost(AppLog log, TailscaleServe? tailscale = null) : IAsyncDisposable
 {
+    private readonly TailscaleServe _tailscale = tailscale ?? new TailscaleServe();
+    private int? _servedPort; // the port tailscale serve forwards to, while it's ours
     public const string Path = "/mcp";
     private const int MaxBody = 256 * 1024;
     private WebApplication? _app;
@@ -67,12 +70,22 @@ public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
         catch (NetworkInformationException) { return null; }
     }
 
-    /// <summary>The address to listen on, or why not: empty = Tailscale, "localhost", or one IP of this PC.</summary>
-    public static (IPAddress? Ip, string? Problem) Resolve(string setting)
+    /// <summary>
+    /// The address to listen on, or why not. Empty = localhost behind Tailscale HTTPS (<paramref name="https"/> true);
+    /// "localhost" = this PC only; "tailscale" = plain http on the 100.x address; or one IP of this PC.
+    /// </summary>
+    public static (IPAddress? Ip, bool Https, string? Problem) Resolve(string setting)
+    {
+        var (ip, problem) = ResolvePlain(setting);
+        return (ip, setting.Trim().Length == 0 && ip is not null, problem);
+    }
+
+    private static (IPAddress? Ip, string? Problem) ResolvePlain(string setting)
     {
         var s = setting.Trim();
-        if (s.Length == 0)
-            return TailscaleAddress() is { } ts ? (ts, null) : (null, "Tailscale isn't connected on this PC, so Muse's check is off. Connect Tailscale, then press Apply.");
+        if (s.Length == 0) return (IPAddress.Loopback, null);
+        if (s.Equals("tailscale", StringComparison.OrdinalIgnoreCase))
+            return TailscaleAddress() is { } ts ? (ts, null) : (null, "Tailscale isn't connected on this PC, so Muse's check is off. Connect Tailscale, then Save settings again.");
         if (s.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return (IPAddress.Loopback, null);
         if (!IPAddress.TryParse(s, out var ip)) return (null, $"\"{s}\" isn't an IP address. Leave it empty for the Tailscale address.");
         if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
@@ -88,7 +101,13 @@ public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
         try
         {
             await StopCoreAsync().ConfigureAwait(false);
-            var (ip, problem) = Resolve(address);
+            var (ip, https, problem) = Resolve(address);
+            if (_servedPort is { } old && (!https || old != port))
+            {
+                // The https address still points at the old setup: take it off first.
+                if (await _tailscale.StopAsync(old).ConfigureAwait(false) is { } p) log.Warn("Muse MCP: " + p);
+                _servedPort = null;
+            }
             if (ip is null) { SetStatus(problem!); log.Warn("Muse MCP not started: " + problem); return; }
             if (port is < 1024 or > 65535) { SetStatus($"Port {port} isn't allowed: use 1024-65535."); return; }
 
@@ -102,19 +121,40 @@ public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
             });
             var app = builder.Build();
             var tokenBytes = Encoding.UTF8.GetBytes(token);
-            app.MapPost(Path, ctx => HandleAsync(ctx, server, tokenBytes));
-            app.MapMethods(Path, ["GET", "DELETE", "PUT", "PATCH"], ctx =>
+            // Both https://<pc>.ts.net and https://<pc>.ts.net/mcp answer, whichever Muse is given.
+            foreach (var path in new[] { Path, "/" })
             {
-                // No server-sent event stream: every answer comes back on the POST.
-                ctx.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
-                ctx.Response.Headers.Allow = "POST";
-                return Task.CompletedTask;
-            });
+                app.MapPost(path, ctx => HandleAsync(ctx, server, tokenBytes));
+                app.MapMethods(path, ["GET", "DELETE", "PUT", "PATCH"], ctx =>
+                {
+                    // No server-sent event stream: every answer comes back on the POST.
+                    ctx.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+                    ctx.Response.Headers.Allow = "POST";
+                    return Task.CompletedTask;
+                });
+            }
             await app.StartAsync().ConfigureAwait(false);
             _app = app;
-            var url = $"http://{(ip.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{ip}]" : ip.ToString())}:{port}{Path}";
-            SetStatus($"On: Muse can connect to {url} with the token below.");
-            log.Info($"Muse MCP listening on {url} (read-only, token required).");
+            var local = $"http://{(ip.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{ip}]" : ip.ToString())}:{port}{Path}";
+            log.Info($"Muse MCP listening on {local} (read-only, token required).");
+            if (!https)
+            {
+                SetStatus($"On: Muse can connect to {local} with the token below.");
+                return;
+            }
+
+            SetStatus("Turning on Tailscale's https address…");
+            var (url, tsProblem) = await _tailscale.StartAsync(port).ConfigureAwait(false);
+            if (url is null)
+            {
+                log.Warn("Muse MCP: tailscale serve failed: " + tsProblem);
+                await StopCoreAsync().ConfigureAwait(false);
+                SetStatus(tsProblem!);
+                return;
+            }
+            _servedPort = port;
+            SetStatus($"On: Muse can connect to {url}{Path} with the token below (Tailscale HTTPS, tailnet only).");
+            log.Info($"Muse MCP: Tailscale HTTPS {url}{Path} -> {local}.");
         }
         catch (Exception ex) when (ex is IOException or SocketException or InvalidOperationException or Microsoft.AspNetCore.Connections.AddressInUseException)
         {
@@ -124,13 +164,25 @@ public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
-    public async Task StopAsync()
+    /// <summary>Stops listening. <paramref name="removeHttps"/>: also take the Tailscale https address off (unticked);
+    /// left on when the app just closes, so it's there again on the next start.</summary>
+    public async Task StopAsync(int port = 0, bool removeHttps = true)
     {
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
             await StopCoreAsync().ConfigureAwait(false);
-            SetStatus("Off.");
+            string? problem = null;
+            // Also the saved port: the https address may be left from an earlier start of the app.
+            // TailscaleServe only takes it off when it still points at the check.
+            if (removeHttps)
+                foreach (var p in new[] { _servedPort ?? 0, port }.Where(p => p > 0).Distinct())
+                {
+                    problem = await _tailscale.StopAsync(p).ConfigureAwait(false);
+                    if (problem is not null) { log.Warn("Muse MCP: " + problem); break; }
+                }
+            if (problem is null) _servedPort = null;
+            SetStatus(problem is null ? "Off." : "Off. " + problem);
         }
         finally { _gate.Release(); }
     }
@@ -149,7 +201,7 @@ public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
         catch (Exception ex) { log.Warn("Stopping the Muse MCP: " + ex.Message); }
     }
 
-    public async ValueTask DisposeAsync() => await StopAsync().ConfigureAwait(false);
+    public async ValueTask DisposeAsync() => await StopAsync(removeHttps: false).ConfigureAwait(false);
 
     private void SetStatus(string s)
     {
@@ -162,6 +214,13 @@ public sealed class MuseMcpHost(AppLog log) : IAsyncDisposable
     private async Task HandleAsync(HttpContext ctx, MuseMcpServer server, byte[] token)
     {
         var who = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+        // Through tailscale serve the connection is from localhost; Tailscale says who it really is.
+        if (ctx.Connection.RemoteIpAddress is { } rip && IPAddress.IsLoopback(rip))
+        {
+            var fwd = ctx.Request.Headers["X-Forwarded-For"].ToString();
+            var login = ctx.Request.Headers["Tailscale-User-Login"].ToString();
+            if (fwd.Length > 0 || login.Length > 0) who = $"{(fwd.Length > 0 ? fwd : who)}{(login.Length > 0 ? $" ({login})" : "")} via Tailscale HTTPS";
+        }
         // A web page can't reach it from someone's browser (DNS rebinding): Muse's client sends no Origin.
         if (ctx.Request.Headers.Origin.Count > 0)
         {
