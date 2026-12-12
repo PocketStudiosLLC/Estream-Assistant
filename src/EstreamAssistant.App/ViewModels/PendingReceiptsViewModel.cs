@@ -286,6 +286,12 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     [ObservableProperty] private SavedReceiptCardViewModel? _selected;
 
     public bool HasOpen => _open is not null;
+
+    private (int Ready, int ToDo) _openCounts;
+
+    /// <summary>The receipt open now and its counts, for Muse's status check (read on the UI thread).</summary>
+    public Core.Sharing.MuseOpenReceipt? OpenForMuse =>
+        _open is { } o ? new Core.Sharing.MuseOpenReceipt(o.Id, o.Title, _openCounts.Ready, _openCounts.ToDo) : null;
     public bool ShowEmpty => !HasOpen;
     public string EmptyText => Receipts.Count == 0
         ? "No receipts yet.\n\nDrop a receipt in the chat on the Assistant tab. Once Claude has read it, it comes here: " +
@@ -626,6 +632,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         var done = lines.Count(l => onSheet.ContainsKey(l.Number));
         var ready = lines.Count(l => !onSheet.ContainsKey(l.Number) && !l.Input.Skipped && l.Item is { Inactive: false } && l.ReceivedUnits > 0
                                      && _questions.All(q => !q.Covers(l.Number)));
+        _openCounts = (ready, _questions.Count);
         OpenSummary = string.Join(" · ", new[]
         {
             $"{lines.Count} rows",

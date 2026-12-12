@@ -322,6 +322,12 @@ public sealed class MockItemRepository : IItemRepository
         return Sheets.Where(s => includeClosed || !s.Closed).OrderBy(s => s.Closed).ThenByDescending(s => s.Id).ToList();
     }
 
+    public async Task<IReadOnlyList<StockSheetInfo>> GetStockSheetsByIdAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        await Task.Delay(Delay, ct).ConfigureAwait(false);
+        return Sheets.Where(s => ids.Contains(s.Id)).ToList();
+    }
+
     public async Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
     {
         await Task.Delay(Delay, ct).ConfigureAwait(false);

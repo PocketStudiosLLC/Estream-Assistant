@@ -13,7 +13,7 @@
     <RootNamespace>EstreamAssistant.App</RootNamespace>
     <AssemblyName>EstreamAssistant</AssemblyName>
     <Product>eStream Assistant</Product>
-    <Version>2.2.4</Version>
+    <Version>2.2.5</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
@@ -31,6 +31,8 @@
     <Resource Include="Fonts\*.ttf" />
     <Resource Include="app.ico" />
     <ProjectReference Include="..\EstreamAssistant.Core\EstreamAssistant.Core.csproj" />
+    <!-- Kestrel, for Muse's read-only receipt check (MCP over HTTP, off unless turned on in Settings). -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>

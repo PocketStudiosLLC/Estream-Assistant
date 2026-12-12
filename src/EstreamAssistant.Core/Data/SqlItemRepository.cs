@@ -451,6 +451,31 @@ public sealed partial class SqlItemRepository : IItemRepository
         return list.Where(s => includeClosed || !s.Closed).OrderBy(s => s.Closed).ThenByDescending(s => s.Id).ToList();
     }
 
+    public async Task<IReadOnlyList<StockSheetInfo>> GetStockSheetsByIdAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    {
+        var list = new List<StockSheetInfo>();
+        var wanted = ids.Distinct().Take(500).ToList();
+        if (wanted.Count == 0) return list;
+        await EnsureStockSheetTablesAsync(ct).ConfigureAwait(false);
+        var sql = StockSheetsSql.Replace("SELECT TOP (300)", "SELECT")
+            .Replace("FROM StockSheets s", "FROM StockSheets s WHERE s.StockSheetID IN ("
+                + string.Join(",", wanted.Select((_, i) => "@p" + i.ToString(CultureInfo.InvariantCulture))) + ")");
+        await QueryAsync(sql, cmd =>
+        {
+            for (int i = 0; i < wanted.Count; i++)
+                cmd.Parameters.Add(new SqlParameter("@p" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.Int) { Value = wanted[i] });
+        }, r => list.Add(new StockSheetInfo
+        {
+            Id = (int)Dec(r, "Id"),
+            CloseDate = r["CloseDate"] is DateTime dt ? dt : null,
+            Comment = Str(r, "Comment"),
+            Supervisor = Str(r, "Supervisor"),
+            Closed = IsSet(r["Closed"]),
+            Lines = (int)Dec(r, "Lines"),
+        }), ct).ConfigureAwait(false);
+        return list;
+    }
+
     public async Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
     {
         var found = new HashSet<int>();

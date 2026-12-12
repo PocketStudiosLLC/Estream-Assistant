@@ -90,6 +90,14 @@ public sealed class AppSettings
     /// <summary>How often the share folder is updated, in minutes.</summary>
     public int MuseShareEveryMinutes { get; set; } = 60;
 
+    /// <summary>
+    /// Muse's live, read-only receipt check (an MCP server, musemcp.txt). Off by default: it listens on the network.
+    /// </summary>
+    public bool MuseMcpEnabled { get; set; }
+    public int MuseMcpPort { get; set; } = 8765;
+    /// <summary>Where it listens: empty = this PC's Tailscale address (100.x), "localhost" = this PC only, or one IP.</summary>
+    public string MuseMcpAddress { get; set; } = "";
+
     /// <summary>The folder the last CSV was saved to (Export buttons open there). Empty = Downloads.</summary>
     public string LastCsvFolder { get; set; } = "";
 

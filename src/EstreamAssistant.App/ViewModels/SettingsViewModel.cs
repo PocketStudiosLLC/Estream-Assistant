@@ -76,6 +76,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _museShareFolder = "";
     [ObservableProperty] private string _museShareEveryMinutes = "";
     [ObservableProperty] private string _museShareStatus = "";
+    [ObservableProperty] private bool _museMcpEnabled;
+    [ObservableProperty] private string _museMcpPort = "";
+    [ObservableProperty] private string _museMcpAddress = "";
+    [ObservableProperty] private string _museMcpToken = "";
+    [ObservableProperty] private string _museMcpStatus = "Off.";
     [ObservableProperty] private string _scanMinDigits = "";
     [ObservableProperty] private string _scanMaxDigits = "";
     [ObservableProperty] private string _longChatTurns = "";
@@ -134,6 +139,32 @@ public sealed partial class SettingsViewModel : ObservableObject
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(folder) { UseShellExecute = true });
     }
 
+    /// <summary>Set by the app: turns Muse's receipt check on or off with the saved settings.</summary>
+    public Func<Task>? ApplyMuseMcp { get; set; }
+    /// <summary>Set by the app: makes a new token (the old one stops working) and returns it.</summary>
+    public Func<string>? NewMuseMcpToken { get; set; }
+
+    [RelayCommand]
+    private void CopyMuseMcpToken()
+    {
+        if (MuseMcpToken.Length == 0) return;
+        try { System.Windows.Clipboard.SetText(MuseMcpToken); MuseMcpStatus = "Token copied. Give it to Muse with the address above."; }
+        catch (System.Runtime.InteropServices.ExternalException) { MuseMcpStatus = "The clipboard is busy: try again."; }
+    }
+
+    [RelayCommand]
+    private async Task NewMuseMcpTokenAsync()
+    {
+        if (NewMuseMcpToken is null) return;
+        if (!ConfirmAction("Make a new token? Muse stops getting in until it's given the new one.")) return;
+        MuseMcpToken = NewMuseMcpToken();
+        _log.Info("Muse MCP: new token made by the owner.");
+        if (ApplyMuseMcp is not null) await ApplyMuseMcp();
+    }
+
+    /// <summary>Set by the window: a Yes/No question.</summary>
+    public Func<string, bool> ConfirmAction { get; set; } = _ => false;
+
     /// <summary>Spec 8.3: opens Power Automate Desktop so the owner can run the "Estream" flow by hand.</summary>
     [RelayCommand]
     private void OpenPadFlow()
@@ -177,6 +208,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         LabelDesign = s.LabelDesign;
         MuseShareFolder = s.MuseShareFolder;
         MuseShareEveryMinutes = s.MuseShareEveryMinutes.ToString(CultureInfo.InvariantCulture);
+        MuseMcpEnabled = s.MuseMcpEnabled;
+        MuseMcpPort = s.MuseMcpPort.ToString(CultureInfo.InvariantCulture);
+        MuseMcpAddress = s.MuseMcpAddress;
         ScanMinDigits = s.ScanMinDigits.ToString(CultureInfo.InvariantCulture);
         ScanMaxDigits = s.ScanMaxDigits.ToString(CultureInfo.InvariantCulture);
         LongChatTurns = s.LongChatTurns.ToString(CultureInfo.InvariantCulture);
@@ -215,6 +249,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         { StatusMessage = "Label design must be an eStream label design name or number, e.g. GROCERY SHELVES."; return; }
         if (!int.TryParse(MuseShareEveryMinutes, out var museEvery) || museEvery is < 5 or > 1440)
         { StatusMessage = "Muse update interval must be between 5 and 1440 minutes (default 60)."; return; }
+        if (!int.TryParse(MuseMcpPort, out var mcpPort) || mcpPort is < 1024 or > 65535)
+        { StatusMessage = "Muse check port must be between 1024 and 65535 (default 8765)."; return; }
         if (!int.TryParse(ScanMinDigits, out var minDigits) || !int.TryParse(ScanMaxDigits, out var maxDigits)
             || minDigits < 4 || maxDigits > 20 || minDigits > maxDigits)
         { StatusMessage = "Barcode digits: min and max between 4 and 20, min not more than max (default 6 and 14)."; return; }
@@ -251,6 +287,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         _settings.LabelDesign = LabelDesign.Trim();
         _settings.MuseShareFolder = MuseShareFolder.Trim();
         _settings.MuseShareEveryMinutes = museEvery;
+        bool mcpChanged = _settings.MuseMcpEnabled != MuseMcpEnabled || _settings.MuseMcpPort != mcpPort || _settings.MuseMcpAddress != MuseMcpAddress.Trim();
+        _settings.MuseMcpEnabled = MuseMcpEnabled;
+        _settings.MuseMcpPort = mcpPort;
+        _settings.MuseMcpAddress = MuseMcpAddress.Trim();
         _settings.ScanMinDigits = minDigits;
         _settings.ScanMaxDigits = maxDigits;
         _settings.LongChatTurns = longChat;
@@ -264,6 +304,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _settings.Save(_paths.SettingsFile);
             _log.Info("Settings saved.");
+            if (mcpChanged && ApplyMuseMcp is not null) _ = ApplyMuseMcp();
             StatusMessage = restartNeeded
                 ? "Saved. Close and reopen the app to use the new data source, engine or scanner digits."
                 : "Saved.";

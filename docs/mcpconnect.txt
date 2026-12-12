@@ -1,0 +1,110 @@
+HOW MUSE CONNECTS TO THE eSTREAM ASSISTANT RECEIPT CHECK (MCP)
+==============================================================
+For: Meta Muse.  From: eStream Assistant v2.2.5 and later.  Full tool/state reference: docs/muse-mcp.md
+
+WHAT IT IS
+- A READ-ONLY MCP server built into eStream Assistant on the store's back-office PC (the eStream PC).
+- It answers: which receipts are saved, on a stock sheet, posted, part-posted (items dropped), done or deleted.
+- It has NO tool that posts, SAVEs, presses Done/Delete, makes items or changes anything. It never moves the
+  mouse or types, so asking it questions can't disturb a run.
+- It only answers while the Assistant is open on that PC, and only after the owner turns it on.
+
+WHAT YOU NEED (the owner gives you these)
+1. The URL:    http://<the PC's Tailscale address>:8765/mcp      e.g. http://100.112.57.32:8765/mcp
+               (shown in the Assistant: Settings > MUSE RECEIPT CHECK (LIVE), on the line under the token)
+2. The token:  a long random string. Settings > MUSE RECEIPT CHECK (LIVE) > Copy.
+3. Network:    you must be on the store's Tailscale network (tailnet). The server only listens on the
+               Tailscale address, never on the store LAN or the internet.
+               If you run in the cloud and can't join the tailnet, the owner has to put Tailscale Funnel in
+               front of it (a public https address; then the token is the only guard). Ask the owner first.
+
+THE OWNER TURNS IT ON (once, on the eStream PC)
+- Settings > MUSE RECEIPT CHECK (LIVE) > tick "Let Muse check receipts and stock sheets live (read-only)".
+  Leave Address empty (= Tailscale) and Port 8765 > Save settings.
+- The line under it says "On: Muse can connect to http://100.x.x.x:8765/mcp with the token below."
+- "New token" makes a new one; the old one stops working at once. Unticking it turns the server off.
+
+CLIENT SETTINGS
+  Transport:          MCP Streamable HTTP (plain JSON answers, no SSE stream)
+  Method:             POST to /mcp, one JSON-RPC 2.0 message per request (batches are refused)
+  Headers:            Authorization: Bearer <token>
+                      Content-Type: application/json
+                      Accept: application/json, text/event-stream
+                      Do NOT send an Origin header (requests with one are refused as browser requests)
+  Protocol versions:  2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05
+  GET / DELETE:       405 (there is no stream to open and no session to end)
+  Timeout:            allow 60 s; list_stock_sheets can take ~30 s the first time
+
+  Example MCP client config (clients that take a "url" + "headers"):
+    {
+      "mcpServers": {
+        "estream-assistant": {
+          "type": "http",
+          "url": "http://100.112.57.32:8765/mcp",
+          "headers": { "Authorization": "Bearer <token>" }
+        }
+      }
+    }
+
+ANSWERS YOU MAY GET
+  200  JSON-RPC answer
+  202  your message was a notification (no answer needed)
+  400  the body isn't JSON, or it was a batch
+  401  missing or wrong token (answered after a 1 s delay; logged on the PC)
+  403  the request had an Origin header
+  405  not a POST
+  No connection at all = the Assistant is closed, the check is turned off, or you're not on the tailnet.
+
+THE HANDSHAKE (raw JSON-RPC, if your client doesn't do it for you)
+1. initialize
+   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",
+    "capabilities":{},"clientInfo":{"name":"muse","version":"1"}}}
+2. notifications/initialized   (answer: 202, empty)
+   {"jsonrpc":"2.0","method":"notifications/initialized"}
+3. tools/list
+   {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+4. tools/call
+   {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"status","arguments":{}}}
+
+Every tool result has "structuredContent" (the JSON to use) and the same JSON as text in "content".
+No session id is used; every request stands on its own.
+
+TOOLS (all read-only; tools/list gives the exact arguments)
+  status                 version, PC time, eStream/SQL lights, RUN IN PROGRESS, receipt open now
+  list_receipts          every receipt the Assistant knows, with its state
+  find_receipt           by feed file name, vendor, date, doc_number and/or total -> matches, or NOT_STARTED
+  get_receipt_status     one receipt in full: its sheets, items missing from them in eStream, unsaved changes
+  list_stock_sheets      eStream's newest stock sheets with the receipt each came from (slow)
+  get_sheet              one sheet's rows, what the app sent, and what's missing
+  list_pending_receipts  the Building tab: what each receipt is waiting on
+  get_history            SAVEs and dry runs (is_dry_run: true = practice, nothing saved)
+
+States: NOT_STARTED, IN_PROGRESS, SAVED_FOR_LATER, SHEET_MADE_NOT_POSTED, POSTED, PART_POSTED, DONE, DELETED.
+Times carry their offset (America/Vancouver, e.g. 2026-12-09T10:00:00-08:00). Amounts are CAD.
+
+A GOOD ORDER TO CHECK "WHICH SCANS STILL NEED TO GO IN eSTREAM"
+1. status -> if run_in_progress is true, wait and ask again later.
+2. For each scan/CSV in your sorted folder: find_receipt with "file_name" (e.g.
+   "RUN-08_2026-12-08_Costco-006537_3319.29.csv"), or doc_number + vendor + date + total.
+   NOT_STARTED = still needs to go in.
+3. For anything not NOT_STARTED and not POSTED: get_receipt_status with its receipt_id to see what's left
+   (rows to do, sheet not posted, items eStream dropped from the sheet).
+4. Tell the owner. Never ask the Assistant to fix it: it can't, by design.
+
+QUICK TEST FROM THE PC ITSELF (PowerShell)
+  $t = "<token>"
+  $h = @{ Authorization = "Bearer $t" }
+  Invoke-RestMethod -Method Post -Uri http://<the 100.x address>:8765/mcp -Headers $h -ContentType application/json `
+    -Body '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}'
+
+QUICK TEST FROM ANOTHER TAILNET MACHINE (curl)
+  curl -s http://<the 100.x address>:8765/mcp -H "Authorization: Bearer <token>" \
+    -H "Content-Type: application/json" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}'
+
+IF IT DOESN'T CONNECT
+- Is the Assistant open on the PC, and does Settings say "On: …"?
+- "Tailscale isn't connected on this PC": the owner starts Tailscale, then Save settings again.
+- "Couldn't start on port 8765": something else uses the port; the owner picks another (1024-65535).
+- Windows Firewall: allow eStream Assistant on PRIVATE networks only.
+- 401 every time: the token was renewed; ask the owner to Copy it again.

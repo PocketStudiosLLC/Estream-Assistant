@@ -14,6 +14,13 @@ public sealed record SavedFile(string FileName, string MediaType, string StoredA
 /// <summary>A receipt line as saved: what was read, plus the item it matched and its state then (for the list and for Claude).</summary>
 public sealed record SavedLine(ReceiptLineInput Input, long? Upc, string? Item, ReceiptLineStatus Status, bool NeedsOwner);
 
+/// <summary>
+/// A receipt the owner deleted (Delete on the Building tab): kept as a short record so a check from Muse can say
+/// "deleted" instead of "never seen" (musemcp.txt). Only deletes from v2.2.5 on are recorded.
+/// </summary>
+public sealed record DeletedReceipt(string Id, string Title, string Store, DateOnly? Date, List<string> FileNames, DateTime Saved,
+    DateTime Deleted, int Rows, Dictionary<int, int?> OnSheet);
+
 /// <summary>A receipt saved for later (the Pending tab), or a finished one kept for price questions.</summary>
 public sealed record SavedReceipt
 {
@@ -68,8 +75,38 @@ public sealed class SavedReceipts
     {
         PendingFolder = Path.Combine(folder, "pending");
         DoneFolder = Path.Combine(folder, "done");
+        _deletedFile = Path.Combine(folder, "deleted.json");
         _log = log;
         Load();
+    }
+
+    private readonly string _deletedFile;
+    private List<DeletedReceipt>? _deleted;
+
+    /// <summary>Receipts the owner deleted, newest first (recorded from v2.2.5 on).</summary>
+    public IReadOnlyList<DeletedReceipt> Deleted
+    {
+        get
+        {
+            lock (_gate)
+            {
+                _deleted ??= ReadDeleted();
+                return _deleted.OrderByDescending(d => d.Deleted).ToList();
+            }
+        }
+    }
+
+    private List<DeletedReceipt> ReadDeleted()
+    {
+        try
+        {
+            return File.Exists(_deletedFile) ? JsonSerializer.Deserialize<List<DeletedReceipt>>(File.ReadAllText(_deletedFile), Json) ?? [] : [];
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or NotSupportedException)
+        {
+            _log?.Warn($"Couldn't read {_deletedFile}: {ex.Message}");
+            return [];
+        }
     }
 
     public string PendingFolder { get; }
@@ -271,7 +308,27 @@ public sealed class SavedReceipts
                 if (File.Exists(path))
                     filed.Add(Path.GetFileName(folder.MarkHandled(new ReceiptFile(f.FileName, f.MediaType, [], ReceiptOrigin.File, path), now ?? DateTime.Now)));
             }
-        lock (_gate) _all.RemoveAll(x => x.Id == id);
+        lock (_gate)
+        {
+            _all.RemoveAll(x => x.Id == id);
+            if (r is not null)
+            {
+                _deleted ??= ReadDeleted();
+                _deleted.Add(new DeletedReceipt(r.Id, r.Title, r.Store, r.Date, r.Files.Select(f => f.FileName).ToList(), r.Saved,
+                    now ?? DateTime.Now, r.Lines.Count, new Dictionary<int, int?>(r.OnSheet)));
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(_deletedFile)!);
+                    var tmp = _deletedFile + ".tmp";
+                    File.WriteAllText(tmp, JsonSerializer.Serialize(_deleted, Json));
+                    File.Move(tmp, _deletedFile, overwrite: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    _log?.Warn($"Couldn't record deleted receipt {id}: {ex.Message}");
+                }
+            }
+        }
         TryDelete(dir);
         _log?.Info($"Saved receipt {id} deleted by the owner{(filed.Count > 0 ? "; filed " + string.Join(", ", filed) : "")}.");
         Changed?.Invoke(this, EventArgs.Empty);

@@ -1,5 +1,5 @@
-eStream Assistant - store PC hand-off 9: check v2.2.4 (hand-off 8 fixes) + the "Timed out waiting for item editor" fix
-=====================================================================================================================
+eStream Assistant - store PC hand-off 9: check v2.2.5 (hand-off 8 fixes, Muse receipt check) + the "Timed out waiting for item editor" fix
+==========================================================================================================================================
 Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
 Do the steps IN ORDER. Every step that changes eStream needs the owner's yes first. Practise ONLY on the TEST records
 (eStream-map.md, "TEST records": vendor 164, items A-G). Never post a TEST stock sheet: make it, check it, then the
@@ -7,7 +7,7 @@ owner DELETES it in eStream. Owner sheets 10749, 10750, 10754 and price batches 
 Deactivate prompt: always No.
 
 WHAT THE OWNER DOES
-1. Copy this file and eStreamAssistant-Setup-2.2.4.exe into the hand-off folder. Install 2.2.4 (title bar says 2.2.4).
+1. Copy this file and eStreamAssistant-Setup-2.2.5.exe into the hand-off folder. Install 2.2.5 (title bar says 2.2.5).
 2. Start Claude Code in C:\eStreamAutomation and say:
    "Read store-pc-todo.txt and do it step by step. Ask me before anything that changes eStream."
 3. Say yes only when Claude names TEST item A-G or the test stock sheet it just made.
@@ -71,6 +71,20 @@ b. Owner DELETES the sheet in eStream. In the app, switch to another tab and str
    PASS = "deleted in eStream" and Delete… show within a few seconds (hand-off 8: ~30 s; the check is now a quick query).
    Report how long it took.
 c. Delete… -> confirm. PASS = the sheet leaves the list. Nothing in eStream changes.
+
+STEP 6 - Muse receipt check (v2.2.5 and later; read-only, nothing changes)
+a. Settings > SHARE WITH MUSE > "Muse receipt check (live)": tick "Let Muse check receipts…", leave Address empty,
+   Port 8765 -> Save settings. PASS = the line under it says "On: Muse can connect to http://100.x.x.x:8765/mcp".
+   If Windows Firewall asks, allow it on PRIVATE networks only, and report what it asked. If it says Tailscale isn't
+   connected, report that.
+b. From PowerShell on the PC (copy the token with the Copy button, put it in $t):
+     $h = @{ Authorization = "Bearer $t" }
+     Invoke-RestMethod -Method Post -Uri http://<the 100.x address>:8765/mcp -Headers $h -ContentType application/json `
+       -Body '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_receipts","arguments":{}}}'
+   PASS = a list of the Building tab's receipts with their states. Run it once WITHOUT the header: PASS = 401.
+c. Same with "get_receipt_status" for the Superstore Nov 17 receipt id (from b), and "get_sheet" with
+   {"sheet_number":10772}. Report whether 10772 lists items missing from the sheet (hand-off notes: 6 were dropped).
+d. Untick it and Save. PASS = "Off.", and the request in b no longer connects.
 
 STILL OPEN (report if seen, don't force)
 - The .NET "Cannot find column BarCode" box.

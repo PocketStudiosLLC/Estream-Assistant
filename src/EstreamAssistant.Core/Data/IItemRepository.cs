@@ -43,6 +43,9 @@ public interface IItemRepository
     /// <summary>Which of <paramref name="ids"/> are stock sheets in eStream (open or closed). A quick check: no line counts.</summary>
     Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default);
 
+    /// <summary>The headers (with line counts) of just these stock sheets; ids not in eStream are left out.</summary>
+    Task<IReadOnlyList<StockSheetInfo>> GetStockSheetsByIdAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default);
+
     /// <summary>The lines of one stock sheet (empty if there is no such sheet), without descriptions.</summary>
     Task<IReadOnlyList<StockSheetLine>> GetStockSheetLinesAsync(int sheetId, CancellationToken ct = default);
 

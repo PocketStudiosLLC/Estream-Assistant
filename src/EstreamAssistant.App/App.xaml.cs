@@ -20,6 +20,7 @@ public partial class App : Application
     private AppLog? _log;
     /// <summary>Stops background work (the Muse share export) when the app closes.</summary>
     private readonly CancellationTokenSource _closing = new();
+    private MuseMcpHost? _mcpHost;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -192,6 +193,44 @@ public partial class App : Application
             return yes;
         }).Task;
         window.Show();
+
+        // Muse's read-only receipt check (musemcp.txt): it only gets read-only views, never anything that saves or posts.
+        var museMcp = new Core.Sharing.MuseMcpServer(new Core.Sharing.MuseMcpSources
+        {
+            Receipts = () => savedReceipts.All,
+            DeletedReceipts = () => savedReceipts.Deleted,
+            AppSheets = () => counts.Sheets,
+            RemovedSheets = () => counts.RemovedSheets,
+            EStreamSheets = ct => repo.GetStockSheetsAsync(includeClosed: true, ct),
+            EStreamSheetsById = (ids, ct) => repo.GetStockSheetsByIdAsync(ids, ct),
+            EStreamSheetLines = (id, ct) => repo.GetStockSheetLinesAsync(id, ct),
+            NameOf = upc => cache.Get(upc)?.Description.Trim(),
+            History = history.Load,
+            PendingChanges = () => pending.Rows,
+            ExactCounts = (r, ct) => Core.Sharing.MuseMcpServer.RecountAsync(lookup, () => settings.PriceEndings, r, abbreviations, ct),
+            Status = () => window.Dispatcher.Invoke(() => new Core.Sharing.MuseAppStatus(
+                    AppVersion.Display,
+                    $"{mainVm.EStreamStatus}: {mainVm.EStreamStatusText}",
+                    $"{mainVm.DataStatus}: {mainVm.DataStatusText}",
+                    $"{mainVm.ClaudeStatus}: {mainVm.ClaudeStatusText}",
+                    mainVm.IsWorking || counts.IsRunning,
+                    mainVm.WorkingText.Length > 0 ? mainVm.WorkingText : null,
+                    mainVm.PendingReceipts?.OpenForMuse,
+                    pending.Rows.Count),
+                DispatcherPriority.Normal, CancellationToken.None, TimeSpan.FromSeconds(5))
+                ?? new Core.Sharing.MuseAppStatus(AppVersion.Display, "unknown (the app's window is busy)", "unknown", "unknown", true,
+                    "the app's window didn't answer within 5 seconds", null, pending.Rows.Count),
+        }, _log);
+        var mcpTokenFile = Path.Combine(paths.Root, "muse-mcp-token.txt");
+        _mcpHost = new MuseMcpHost(_log);
+        _mcpHost.StatusChanged += (_, _) => window.Dispatcher.BeginInvoke(() => settingsVm.MuseMcpStatus = _mcpHost.Status);
+        settingsVm.MuseMcpToken = MuseMcpHost.GetOrCreateToken(mcpTokenFile);
+        settingsVm.NewMuseMcpToken = () => MuseMcpHost.NewToken(mcpTokenFile);
+        settingsVm.ConfirmAction = q => MessageBox.Show(window, q, "eStream Assistant", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        settingsVm.ApplyMuseMcp = () => settings.MuseMcpEnabled
+            ? _mcpHost.StartAsync(museMcp, settings.MuseMcpAddress, settings.MuseMcpPort, MuseMcpHost.GetOrCreateToken(mcpTokenFile))
+            : _mcpHost.StopAsync();
+        if (settings.MuseMcpEnabled) _ = settingsVm.ApplyMuseMcp();
 
         await mainVm.InitializeAsync();
         // First export a couple of minutes after start (item names are loaded by then), then on the set interval.
@@ -514,6 +553,7 @@ public partial class App : Application
     {
         _log?.Info("Exiting.");
         _closing.Cancel();
+        try { _mcpHost?.StopAsync().Wait(TimeSpan.FromSeconds(3)); } catch (AggregateException) { }
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

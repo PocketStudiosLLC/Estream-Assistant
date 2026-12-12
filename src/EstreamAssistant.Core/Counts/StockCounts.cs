@@ -47,6 +47,8 @@ public sealed record StockSheetRecord
     public string Problem { get; init; } = "";
     /// <summary>The sheet isn't in eStream any more (deleted there, test 4: sheet 10763).</summary>
     public bool Gone { get; init; }
+    /// <summary>When the owner took this (deleted in eStream) sheet off the app's list with Delete…; null = still listed.</summary>
+    public DateTime? Removed { get; init; }
 }
 
 /// <summary>The plain answer after "Make stock sheet": MADE or NOT made, in its own window.</summary>
@@ -162,8 +164,16 @@ public sealed class StockCounts
             _registryFile = Path.Combine(dataFolder, executor.IsMock ? "stock-sheets-mock.json" : "stock-sheets.json");
             _rows = Load<List<CountRow>>(_draftFile) ?? [];
             _sheets = (Load<List<StockSheetRecord>>(_registryFile) ?? []).Select(MarkIfFailed).ToList();
+            _removedFile = Path.Combine(dataFolder, executor.IsMock ? "stock-sheets-removed-mock.json" : "stock-sheets-removed.json");
+            _removed = Load<List<StockSheetRecord>>(_removedFile) ?? [];
         }
     }
+
+    private readonly string? _removedFile;
+    private readonly List<StockSheetRecord> _removed = [];
+
+    /// <summary>Sheets taken off the list with Delete… (deleted in eStream), newest first. Kept so Muse's check can say so.</summary>
+    public IReadOnlyList<StockSheetRecord> RemovedSheets { get { lock (_gate) return _removed.OrderByDescending(s => s.Removed).ToList(); } }
 
     public event EventHandler? Changed;
     /// <summary>
@@ -440,10 +450,19 @@ public sealed class StockCounts
     /// </summary>
     public bool RemoveGoneSheet(int sheetId)
     {
+        List<StockSheetRecord> removed;
         lock (_gate)
-            if (_sheets.RemoveAll(s => s.SheetId == sheetId && s.Gone && !s.Posted) == 0) return false;
+        {
+            var now = DateTime.Now;
+            var gone = _sheets.Where(s => s.SheetId == sheetId && s.Gone && !s.Posted).ToList();
+            if (gone.Count == 0) return false;
+            _sheets.RemoveAll(gone.Contains);
+            _removed.AddRange(gone.Select(g => g with { Removed = now }));
+            removed = _removed.ToList();
+        }
         _log?.Info($"Stock sheet {sheetId} (deleted in eStream) taken off the app's list by the owner.");
         SaveRegistry();
+        if (_removedFile is not null) Save(_removedFile, removed);
         Raise();
         try { SheetRemoved?.Invoke(this, sheetId); }
         catch (Exception ex) { _log?.Error($"Freeing the receipt rows on sheet {sheetId} failed", ex); }

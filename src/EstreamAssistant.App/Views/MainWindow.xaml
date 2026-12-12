@@ -1345,6 +1345,30 @@
                                            Text="{Binding MuseShareStatus}" />
                                 <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,6,0,0" FontSize="13"
                                            Text="Muse only gets copies: items, stock, margins, vendors, specials, price batches and stock sheets, plus a README.txt that explains them. Nothing Muse does changes eStream." />
+
+                                <!-- Muse's live receipt check (MCP, musemcp.txt): read-only, token, Tailscale only -->
+                                <TextBlock Text="MUSE RECEIPT CHECK (LIVE)" Style="{StaticResource SectionTitle}" Margin="0,16,0,4" />
+                                <CheckBox Content="Let Muse check receipts and stock sheets live (read-only)" IsChecked="{Binding MuseMcpEnabled}" Margin="0,2,0,6"
+                                          ToolTip="Muse can ask which receipts are saved, on a stock sheet, posted or missing items. It can't change anything. Press Save settings to apply." />
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="160" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+                                    <TextBlock Text="Address" Style="{StaticResource FieldLabel}" />
+                                    <TextBox Grid.Column="1" Margin="0,4" Text="{Binding MuseMcpAddress}" FontSize="13"
+                                             ToolTip="Leave empty for this PC's Tailscale address (100.x). &quot;localhost&quot; = this PC only." />
+                                    <TextBlock Grid.Row="1" Text="Port" Style="{StaticResource FieldLabel}" />
+                                    <TextBox Grid.Row="1" Grid.Column="1" Margin="0,4" Width="80" HorizontalAlignment="Left" Text="{Binding MuseMcpPort}"
+                                             ToolTip="Default 8765" />
+                                    <TextBlock Grid.Row="2" Text="Token" Style="{StaticResource FieldLabel}" />
+                                    <DockPanel Grid.Row="2" Grid.Column="1" Margin="0,4">
+                                        <Button DockPanel.Dock="Right" Content="New token" Command="{Binding NewMuseMcpTokenCommand}" Margin="6,0,0,0"
+                                                ToolTip="Make a new token. The old one stops working." />
+                                        <Button DockPanel.Dock="Right" Content="Copy" Command="{Binding CopyMuseMcpTokenCommand}" Margin="6,0,0,0" />
+                                        <TextBox Text="{Binding MuseMcpToken, Mode=OneWay}" IsReadOnly="True" FontSize="12" FontFamily="Consolas"
+                                                 ToolTip="Muse sends this with every request (Authorization: Bearer …). Keep it private." />
+                                    </DockPanel>
+                                </Grid>
+                                <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0" FontSize="13" Text="{Binding MuseMcpStatus}" />
                             </StackPanel>
                         </Border>
 
