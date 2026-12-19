@@ -1,21 +1,28 @@
-eStream Assistant - store PC hand-off 9: check v2.2.6 (hand-off 8 fixes, Muse receipt check over HTTPS) + the "Timed out waiting for item editor" fix
-======================================================================================================================================================
+eStream Assistant - store PC hand-off 10: check v2.2.7 (inactive receipt items, Post on the Building tab, item popup)
+                    + the hand-off 9 checks that were never run (editor time-out fix, hand-off 8 fixes, Muse over HTTPS)
+=======================================================================================================================
 Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
+This replaces hand-off 9 (store-pc-todo.txt for 2.2.6) and 9b (store-pc-inactive.txt, done: its findings are in
+eStream-map.md, "Inactive items and turning them back on").
 Do the steps IN ORDER. Every step that changes eStream needs the owner's yes first. Practise ONLY on the TEST records
 (eStream-map.md, "TEST records": vendor 164, items A-G). Never post a TEST stock sheet: make it, check it, then the
 owner DELETES it in eStream. Owner sheets 10749, 10750, 10754 and price batches 10208-10210 are never touched.
-Deactivate prompt: always No.
+Deactivate prompt: always No. The ONLY item that may be deactivated is TEST G, by the owner's own hand, in step 7.
 
 WHAT THE OWNER DOES
-1. Copy this file and eStreamAssistant-Setup-2.2.6.exe into the hand-off folder. Install 2.2.6 (title bar says 2.2.6).
-2. Start Claude Code in C:\eStreamAutomation and say:
+1. Copy this file and eStreamAssistant-Setup-2.2.7.exe into the hand-off folder. Install 2.2.7 (title bar says 2.2.7).
+2. Delete TEST stock sheet 10796 in eStream (left from hand-off 9b, never posted). Claude checks it's gone in step 0.
+3. Start Claude Code in C:\eStreamAutomation and say:
    "Read store-pc-todo.txt and do it step by step. Ask me before anything that changes eStream."
-3. Say yes only when Claude names TEST item A-G or the test stock sheet it just made.
-4. Bring handoff9-report.txt back to the dev PC.
+4. Say yes only when Claude names TEST item A-G or the test stock sheet it just made.
+5. Be ready to deactivate TEST G by hand in step 7, and to scan it at the register once (step 7f).
+6. Bring handoff10-report.txt back to the dev PC.
 
 STEP 0 - read-only checks (nothing changes)
 a. Get-EsItem.ps1 for TEST A-G: active/inactive, price, shelf code, on hand, Min/Max. A's Min must be 2.
 b. Line count of owner sheet 10749 (0 last time). Report only.
+c. TEST sheet 10796 (hand-off 9b) is deleted in eStream. If it is still there, the owner deletes it first.
+d. TEST G 2999990000061 is ACTIVE (it was reactivated in 9b) and not on any open stock sheet.
 
 STEP 1 - store script fix: Set-EsItem.ps1 "Timed out waiting for item editor" (backup .bak-editor2)
    Hand-off 8: 4 saves failed with this, even after the 40 s wait. The quick view's "Edit Item" took ~7.7 s to open the
@@ -34,7 +41,8 @@ e. Test with Set-EsItem.ps1 -DryRun on TEST A three times. Each should open the 
    report the time.
 
 STEP 2 - Building tab: Change… and the new "Added to Pending changes" window (owner's yes for the SAVE; TEST A only)
-a. Scan TEST A 2999990000011 in the top box -> Change… -> Min 3 -> Add to changes.
+a. Scan TEST A 2999990000011 in the top box. The item box now POPS UP in the middle of the Building tab (2.2.7).
+   Change… (in the popup) -> Min 3 -> Add to changes.
    PASS = a window "Added to Pending changes" says "Min 2 → 3" and "NOT changed in eStream yet".
    (Hand-off 8: there was only a line in the feed, so the owner pressed SAVE to find out.)
 b. The app log has "Item card Add to changes for 2999990000011: boxes ... Min '3' ...". Copy that line to the report.
@@ -90,12 +98,66 @@ c. Same with "get_receipt_status" for the Superstore Nov 17 receipt id (from b),
 d. Untick it and Save. PASS = "Off.", "tailscale serve status" shows nothing for it, and the request in b no
    longer gets an answer from the app.
 
+STEP 7 - receipt with a switched-off (inactive) item: turn it back on from the app (TEST G only; owner's yes)
+   2.2.7: Make stock sheet asks "switched off in eStream ... Turn them back on and add the stock?". Yes runs
+   New-EsStockSheet.ps1 -Reactivate (tested in 9b); No leaves the item off the sheet.
+a. Make the test receipt: save this as C:\eStreamAutomation\zz-test-receipt.csv (3 lines, CRLF is fine):
+     receipt_date,vendor,document_number,line_no,description,upc,quantity,unit_price,line_total
+     2026-12-20,ZZ TEST SUPPLIER,HANDOFF10,1,ZZ TEST ITEM G,2999990000061,2,1.00,2.00
+     2026-12-20,ZZ TEST SUPPLIER,HANDOFF10,2,ZZ TEST ITEM B,2999990000028,1,1.00,1.00
+   Read-only first: Get-EsItem.ps1 for G and B (both active? on hand?). Write down both on-hands.
+b. OWNER deactivates TEST G by hand: Item List > Active Items, search 2999990000061, highlight ONLY that row, press the
+   Delete key (no prompt). Check Inventory.Inactive = 1 for G only and the inactive count went up by exactly 1.
+c. Assistant tab: drag zz-test-receipt.csv into the chat box. PASS = it goes to the Building tab as a 2-row receipt.
+   Row 1 (TEST G) says "Switched off" (yellow) and "Switched off in eStream (won't ring up). Make stock sheet asks to
+   turn it back on. Adds 2 units". Row 2 (TEST B) is Ready.
+d. "No" first: Make stock sheet… -> the "Item switched off in eStream" question names ZZ TEST ITEM G (UPC
+   2999990000061) -> No. PASS = the count confirmation lists only TEST B -> Cancel (nothing made). App log has
+   "Owner answered NO to turning inactive receipt items back on: 2999990000061". G is still inactive.
+e. "Yes": Make stock sheet… -> Yes -> the confirmation lists TEST G AND B, with "SWITCHED OFF in eStream, turned back on
+   first ... ZZ TEST ITEM G" at the top -> Make stock sheet (owner's yes). Don't touch the PC while it runs (~1 min).
+   PASS = window "Stock sheet N MADE" (2 items) with "Turned back on in eStream: ZZ TEST ITEM G ... about 3 minutes".
+   DB: G Inventory.Inactive 0; inactive count back down by 1; sheet N has G (count on hand + 2) and B (on hand + 1).
+   Row 1 no longer says Switched off; both rows say "On sheet N". Copy the app log lines for the run
+   (New-EsStockSheet.ps1 ... -Reactivate, its REACTIVATE / RESULT Activated lines, "Turned back on in eStream: ...").
+f. Poll Products.Inactive for G every 30 s until 0 (report the time). Then the owner scans TEST G at the register:
+   PASS = it rings up (void it, don't sell it).
+g. DON'T post sheet N: go to step 8 with it.
+
+STEP 8 - Post on the Building tab (the TEST sheet from step 7 - stop at the typed number, never post)
+a. Building tab, receipt list on the left: the test receipt's card shows a green "Post" button on the LEFT, then
+   "Stock sheet made" (the old text was "Stock sheet made: post it"). Hover: "Post stock sheet N: post check first ...".
+b. Press Post. PASS = the post check runs, then the "Post sheet N?" window opens with the warning
+   "THIS SHEET HOLDS ONLY ZZ TEST ITEMS ... Press Cancel" and asks to type N. Press CANCEL. Nothing is posted.
+   App log: "Building tab: Post pressed for sheet N" and "Post sheet N: CANCELLED by the owner".
+c. The other Building receipts with a made, unposted sheet also show Post. Report which ones (don't press them).
+   A card whose sheet came out wrong says "Sheet N is NOT right: see Stock counts" instead (report any).
+d. Owner DELETES sheet N in eStream. Stock counts tab -> back: "deleted in eStream" -> Delete…. PASS = the receipt's
+   Post button goes away and its rows are ready for a new sheet again. Then Delete the test receipt on the Building tab.
+
+STEP 9 - the item box is a popup (nothing saved)
+a. Open any Building receipt with a question showing. Scan TEST A in the top box. PASS = the item box opens in the
+   MIDDLE of the tab (not under the question box) and the question box on the right is taller than in 2.2.6.
+b. Close (top right of the popup), and Esc, each put it away. Scanning again brings it back. Change… opens the edit form
+   inside the popup; Close drops the half-typed change.
+c. Owner's view: does the popup hide the question's answer box? Is it too wide or too narrow? Should it close by itself
+   after Add to changes? Screenshot welcome.
+d. Scan a barcode that isn't in eStream (2999990000078): the popup says "Not in eStream" with New item…. Close it.
+
+STEP 10 - receipt with missing pictures (nothing changes in eStream)
+a. Pick an old Building receipt whose picture shows. In %LOCALAPPDATA%\eStreamAssistant\receipts\pending\<its id>\,
+   rename picture01.* to picture01.bak (close the app first). Open the app and the receipt.
+   PASS = the receipt still shows, drawn from its original-*.* file. App log: "saved picture(s) can't be shown; trying
+   the original file". Rename it back afterwards.
+b. Owner: the receipt that "no longer opens" since the image was deleted - which one, and what file was deleted, where?
+   List that receipt's pending folder (file names only) and copy the log lines from opening it. This is still unexplained.
+
 STILL OPEN (report if seen, don't force)
 - The .NET "Cannot find column BarCode" box.
 - Close-SheetScreen after a failure once the screen was open.
 
-REPORT BACK: handoff9-report.txt in the hand-off folder
-- Step 0 findings; step 1's change (old/new lines), backup name and the editor times.
-- Steps 2-5: PASS/FAIL with the app's messages, the log lines asked for, RESULT lines, the test sheet number and
-  that it was deleted.
+REPORT BACK: handoff10-report.txt in the hand-off folder
+- Step 0 findings (and that sheet 10796 is gone); step 1's change (old/new lines), backup name and the editor times.
+- Steps 2-10: PASS/FAIL with the app's messages, the log lines asked for, RESULT lines, the test sheet numbers and
+  that they were deleted, the register scan in 7f.
 - Anything that looked wrong (screenshots welcome), and issues.txt for the day.
