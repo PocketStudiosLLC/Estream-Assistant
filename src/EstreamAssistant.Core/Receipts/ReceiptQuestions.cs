@@ -129,11 +129,14 @@ public static class ReceiptQuestions
     private static string Rows(IReadOnlyList<int> n) =>
         "rows " + (n.Count == 2 ? $"{n[0]} and {n[1]}" : string.Join(", ", n.Take(n.Count - 1)) + " and " + n[^1]);
 
-    /// <summary>The question for one row, or null when the row is ready, left out, or can't go on a sheet anyway (inactive).</summary>
+    /// <summary>
+    /// The question for one row, or null when the row is ready or left out. An inactive item's row is asked about too:
+    /// it can go on a sheet once the owner says to turn the item back on (inactive-report, 2026-12-19).
+    /// </summary>
     public static ReceiptQuestion? For(ReceiptLine l)
     {
         // A price list row never goes on a stock sheet, so there's nothing to ask.
-        if (l.Input.Skipped || l.Input.PriceOnly || l.Status == ReceiptLineStatus.Inactive || l.WaitingForNewItem) return null;
+        if (l.Input.Skipped || l.Input.PriceOnly || l.WaitingForNewItem) return null;
         var row = $"row {l.Number} on the receipt";
         var printed = Quote(l.Input.Text);
         switch (l.Status)

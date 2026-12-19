@@ -372,7 +372,7 @@ public sealed partial class MainViewModel
     }
 
     private bool CanReceiptStockSheet() => _counts is { IsRunning: false } && !IsWorking && _receipt is not null
-        && ReceiptLines.Any(l => l.Line.Item is { Inactive: false } && l.Line.ReceivedUnits > 0 && !l.StockText.StartsWith("Stock: on stock sheet", StringComparison.Ordinal));
+        && ReceiptLines.Any(l => l.Line.Item is not null && l.Line.ReceivedUnits > 0 && !l.StockText.StartsWith("Stock: on stock sheet", StringComparison.Ordinal));
 
     /// <summary>
     /// Phase C (owner's decision): received stock goes in through a stock sheet, Count = on hand + received
@@ -382,11 +382,18 @@ public sealed partial class MainViewModel
     private async Task ReceiptStockSheet()
     {
         if (_receipt is null || _counts is null) return;
-        var (run, rc) = await Task.Run(() => _receipt.MakeStockSheetAsync(_counts, []));
+        var receipt = _receipt;
+        var onSheet = receipt.LinesOnStockSheets;
+        var candidates = receipt.Lines.Where(l => !onSheet.ContainsKey(l.Number) && !l.Input.Skipped && l.Item is not null && l.ReceivedUnits > 0)
+            .Select(l => l.Number).ToList();
+        var reactivate = ReceiptReactivation.Ask(receipt.Lines, candidates, Confirm, _log);
+        var (run, rc) = await Task.Run(() => receipt.MakeStockSheetAsync(_counts, [], reactivate: reactivate.Yes));
         var text = run.Message;
         if (run.Ok && run.SheetId is int id)
-            text = $"Stock sheet {id} made from the receipt ({rc.Rows.Count} item{(rc.Rows.Count == 1 ? "" : "s")}). The stock isn't added yet: " +
+            text = $"Stock sheet {id} made from the receipt ({rc.Rows.Count - run.NotReactivated.Count} item{(rc.Rows.Count - run.NotReactivated.Count == 1 ? "" : "s")}). The stock isn't added yet: " +
                    "post the sheet on the Stock counts tab (post check, then type the number)." +
+                   (run.Reactivated.Count > 0 ? $"\nTurned {run.Reactivated.Count} switched-off item{(run.Reactivated.Count == 1 ? "" : "s")} back on in eStream: the register has them in about 3 minutes." : "") +
+                   (run.NotReactivated.Count > 0 ? $"\n{run.NotReactivated.Count} switched-off item{(run.NotReactivated.Count == 1 ? "" : "s")} couldn't be turned back on and {(run.NotReactivated.Count == 1 ? "was" : "were")} left off the sheet." : "") +
                    (rc.Problems.Count > 0 ? "\nLeft out: " + string.Join("\n", rc.Problems) : "");
         Add(run.Ok ? FeedKind.App : FeedKind.Error, text);
         _chat.AddContextNote($"[owner made a stock sheet from the receipt] {run.Message}");

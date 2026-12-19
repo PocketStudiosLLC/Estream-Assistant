@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -55,13 +55,18 @@ public sealed record StockSheetRecord
 public sealed record SheetHeadline(string Title, string Text, ResultLevel Level)
 {
     /// <summary>Null when the owner cancelled (nothing to report).</summary>
-    public static SheetHeadline? ForMake(SheetRun run, int rows)
+    public static SheetHeadline? ForMake(SheetRun run, int rows, Func<long, string>? name = null, bool fromReceipt = false)
     {
         if (run.Cancelled) return null;
+        string Names(IEnumerable<long> upcs) => string.Join(", ", upcs.Select(u => name?.Invoke(u) is { Length: > 0 } n ? n : u.ToString(CultureInfo.InvariantCulture)));
+        var back = (run.Reactivated.Count > 0 ? $"\n\nTurned back on in eStream: {Names(run.Reactivated)}. They ring up at the register in about 3 minutes." : "")
+            + (run.NotReactivated.Count > 0 ? $"\n\nNOT turned back on, so left off the sheet: {Names(run.NotReactivated)}. Turn them on in eStream (Item List > Inactive Items > Reactivate), then make another sheet for them." : "");
         if (run.Ok && run.SheetId is int id)
             return new($"Stock sheet {id} MADE",
-                $"Stock sheet {id} MADE in eStream ({rows} item{(rows == 1 ? "" : "s")}).\n\n" +
-                "The stock is NOT added yet: post the sheet on the Stock counts tab.", ResultLevel.Good);
+                $"Stock sheet {id} MADE in eStream ({rows - run.NotReactivated.Count} item{(rows - run.NotReactivated.Count == 1 ? "" : "s")}).\n\n" +
+                (fromReceipt ? "The stock is NOT added yet: press Post beside the receipt on the Building tab." : "The stock is NOT added yet: post the sheet on the Stock counts tab.") + back,
+                run.NotReactivated.Count > 0 ? ResultLevel.Warn : ResultLevel.Good);
+        if (back.Length > 0) run = run with { Message = run.Message + back };
         if (run.SheetId is int wrong)
             return new($"Stock sheet {wrong} is NOT right", run.Message, ResultLevel.Warn);
         if (run.MadeWithoutNumber)
@@ -78,6 +83,10 @@ public sealed record SheetRun(bool Ok, string Message, string Output, int? Sheet
     public bool Cancelled { get; init; }
     /// <summary>The sheet was made, but the script didn't report its number.</summary>
     public bool MadeWithoutNumber { get; init; }
+    /// <summary>Items that were switched off (inactive) in eStream and were turned back on before the sheet was made.</summary>
+    public IReadOnlyList<long> Reactivated { get; init; } = [];
+    /// <summary>Items asked to be turned back on that weren't: the engine left them off the sheet.</summary>
+    public IReadOnlyList<long> NotReactivated { get; init; } = [];
 }
 
 /// <summary>What a POST did, checked against eStream's database (the sheet is closed once posted).</summary>
@@ -89,6 +98,13 @@ public interface IStockSheetExecutor
     bool IsMock { get; }
     Task<SheetRun> CheckAsync(string countsCsv, CancellationToken ct);
     Task<SheetRun> CreateSheetAsync(string countsCsv, string comment, CancellationToken ct);
+    /// <summary>
+    /// Makes the sheet after turning these inactive items back on (inactive-report 5d: New-EsStockSheet.ps1 -Reactivate).
+    /// An item that couldn't be turned back on is left off the sheet (<see cref="SheetRun.NotReactivated"/>).
+    /// </summary>
+    Task<SheetRun> CreateSheetAsync(string countsCsv, string comment, IReadOnlyCollection<long> reactivate, CancellationToken ct) =>
+        reactivate.Count == 0 ? CreateSheetAsync(countsCsv, comment, ct)
+            : Task.FromResult(new SheetRun(false, "This engine can't turn inactive items back on. Nothing was made.", ""));
     Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct);
     Task<SheetRun> PostAsync(int sheetId, CancellationToken ct);
 }
@@ -355,12 +371,14 @@ public sealed class StockCounts
     /// when <paramref name="rows"/> is null (the button), or Claude's rows (create_stock_sheet).
     /// </summary>
     /// <param name="notes">Shown first in the confirmation (e.g. receipt lines that were left out).</param>
+    /// <param name="reactivate">Inactive items on <paramref name="rows"/> the owner said to turn back on first (receipts).</param>
     public async Task<SheetRun> CreateSheetAsync(IReadOnlyList<CountRow>? rows, string comment, CancellationToken ct = default,
-        IReadOnlyList<string>? notes = null)
+        IReadOnlyList<string>? notes = null, IReadOnlyCollection<long>? reactivate = null)
     {
         rows ??= Rows;
-        var run = await CreateSheetCoreAsync(rows, comment, ct, notes).ConfigureAwait(false);
-        if (SheetHeadline.ForMake(run, rows.Count) is { } h)
+        var run = await CreateSheetCoreAsync(rows, comment, ct, notes, reactivate ?? []).ConfigureAwait(false);
+        var names = rows.DistinctBy(r => r.Upc).ToDictionary(r => r.Upc, r => r.Description);
+        if (SheetHeadline.ForMake(run, rows.Count, u => names.GetValueOrDefault(u, ""), rows.Any(r => r.Note is not null)) is { } h)
         {
             try { SheetFinished?.Invoke(this, h); }
             catch (Exception ex) { _log?.Error("Showing the stock sheet result failed", ex); }
@@ -369,7 +387,7 @@ public sealed class StockCounts
     }
 
     private async Task<SheetRun> CreateSheetCoreAsync(IReadOnlyList<CountRow> rows, string comment, CancellationToken ct,
-        IReadOnlyList<string>? notes)
+        IReadOnlyList<string>? notes, IReadOnlyCollection<long> reactivate)
     {
         comment = (comment ?? "").Trim();
         if (comment.Length > 60) comment = comment[..60];
@@ -388,8 +406,19 @@ public sealed class StockCounts
         if (!await ConfirmCreate(rows, comment, [.. notes ?? [], .. timing]).ConfigureAwait(false))
             return new(false, "Cancelled. No stock sheet was made.", "") { Cancelled = true };
 
-        var run = await RunEngineAsync("Making the stock sheet", () => _executor.CreateSheetAsync(csv, comment, ct)).ConfigureAwait(false);
+        if (reactivate.Count > 0) _log?.Info($"Making a stock sheet; turning {reactivate.Count} inactive item(s) back on first: {string.Join(", ", reactivate)}.");
+        var run = await RunEngineAsync(reactivate.Count > 0 ? "Turning items back on, then making the stock sheet" : "Making the stock sheet",
+            () => _executor.CreateSheetAsync(csv, comment, reactivate, ct)).ConfigureAwait(false);
+        if (run.Reactivated.Count > 0) _log?.Info($"Turned back on in eStream: {string.Join(", ", run.Reactivated)}.");
+        if (run.NotReactivated.Count > 0) _log?.Warn($"NOT turned back on (left off the sheet): {string.Join(", ", run.NotReactivated)}.");
         if (!run.Ok && run.SheetId is null) return run;
+        // Items that couldn't be turned back on aren't on the sheet: the record holds what is.
+        if (run.NotReactivated.Count > 0)
+        {
+            rows = rows.Where(r => !run.NotReactivated.Contains(r.Upc)).ToList();
+            csv = CountsCsv.Write(rows);
+            hash = CountsCsv.Hash(csv);
+        }
 
         var record = new StockSheetRecord
         {

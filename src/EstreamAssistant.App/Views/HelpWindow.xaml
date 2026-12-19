@@ -14,7 +14,16 @@
                     <TextBlock Text="{Binding Group}" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,0,0,2"
                                Visibility="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}, Converter={StaticResource Visible}}" />
                     <TextBlock Text="{Binding Title}" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource AccentText}" />
-                    <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap" Margin="0,4,0,4" />
+                    <TextBlock Text="{Binding Text}" FontSize="15" TextWrapping="Wrap" Margin="0,4,0,4"
+                               Visibility="{Binding HasText, Converter={StaticResource Visible}}" />
+                    <!-- Step-by-step guides: numbered steps, one per line -->
+                    <ItemsControl ItemsSource="{Binding NumberedSteps}" Margin="0,2,0,4">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" FontSize="15" TextWrapping="Wrap" Margin="0,3,0,3" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                     <ItemsControl ItemsSource="{Binding Examples}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -57,10 +66,19 @@
         </StackPanel>
         <Grid>
             <TabControl x:Name="HelpTabs">
+                <TabItem Header="  Step by step  ">
+                    <DockPanel Margin="0,8,0,0">
+                        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="15" Foreground="{StaticResource Muted}" Margin="0,0,0,12"
+                                   Text="The main jobs, from start to finish. Nothing changes in eStream until you press SAVE or Post, and the app always asks first." />
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="Guides" ItemTemplate="{StaticResource SectionCard}" />
+                        </ScrollViewer>
+                    </DockPanel>
+                </TabItem>
                 <TabItem Header="  What you can do  ">
                     <DockPanel Margin="0,8,0,0">
                         <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="15" Foreground="{StaticResource Muted}" Margin="0,0,0,12"
-                                   Text="Ask in your own words; capitals and spelling don't matter. Click an example to put it in the chat box. Nothing changes in eStream until you press SAVE." />
+                                   Text="Things to ask Claude in the chat, in your own words (capitals and spelling don't matter). Click an example to put it in the chat box." />
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl x:Name="Sections" ItemTemplate="{StaticResource SectionCard}" />
                         </ScrollViewer>
@@ -69,7 +87,7 @@
                 <TabItem Header="  The tabs  ">
                     <DockPanel Margin="0,8,0,0">
                         <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" FontSize="15" Foreground="{StaticResource Muted}" Margin="0,0,0,12"
-                                   Text="What each tab along the bottom of the app is for, and a few words you'll see." />
+                                   Text="What each tab of the app is for, the buttons at the top, Settings, and a few words you'll see." />
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <ItemsControl x:Name="Tabs" ItemTemplate="{StaticResource SectionCard}" />
                         </ScrollViewer>

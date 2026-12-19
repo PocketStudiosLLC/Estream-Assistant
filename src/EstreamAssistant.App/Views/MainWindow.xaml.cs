@@ -1,4 +1,4 @@
-using System.Collections.Specialized;
+﻿using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -258,6 +258,7 @@ public partial class MainWindow : Window
     {
         if (_vm.IsWorking) { e.Handled = true; _scanner.Reset(); return; }
         if (e.Key == Key.Escape && _vm.IsChatBusy) { _vm.StopChatCommand.Execute(null); e.Handled = true; return; }
+        if (e.Key == Key.Escape && Tabs.SelectedIndex == PendingTab && _vm.ShowItemPopup) { _vm.CloseItemPopupCommand.Execute(null); e.Handled = true; return; }
         if (e.Key == Key.F1) { ShowHelp(); e.Handled = true; return; }
         if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && Tabs.SelectedIndex == 0
             && Keyboard.FocusedElement is not PasswordBox && TryPasteReceipt())

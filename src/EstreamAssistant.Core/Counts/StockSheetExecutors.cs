@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using EstreamAssistant.Core.Changes;
@@ -33,6 +33,25 @@ public sealed class MockStockSheetExecutor(IItemRepository repo) : IStockSheetEx
         lock (_sheets) { id = _next++; _sheets[id] = countsCsv; }
         return new(true, $"Made TEST stock sheet {id} (simulated).",
             $"Created stock sheet {id} ({comment}).\nImported {countsCsv.Split('\n').Length - 2} lines (simulated).", id);
+    }
+
+    /// <summary>Mock -Reactivate: the sample item is switched back on, then the sheet is made.</summary>
+    public async Task<SheetRun> CreateSheetAsync(string countsCsv, string comment, IReadOnlyCollection<long> reactivate, CancellationToken ct)
+    {
+        var back = new List<long>();
+        foreach (var upc in reactivate)
+        {
+            var item = await repo.GetByBarcodeAsync(upc, ct).ConfigureAwait(false);
+            if (item is null || repo is not MockItemRepository mock) continue;
+            mock.SimulateEngineSave(item with { Inactive = false, LastUpdated = DateTime.Now });
+            back.Add(upc);
+        }
+        var notBack = reactivate.Except(back).ToList();
+        var csv = notBack.Count == 0 ? countsCsv
+            : CountsCsv.Write(CountsCsv.Parse(countsCsv).Rows.Where(r => !notBack.Contains(long.Parse(r.Upc, CultureInfo.InvariantCulture)))
+                .Select(r => new CountRow(long.Parse(r.Upc, CultureInfo.InvariantCulture), "", r.Count, 0, 0)));
+        var run = await CreateSheetAsync(csv, comment, ct).ConfigureAwait(false);
+        return run with { Reactivated = back, NotReactivated = notBack };
     }
 
     public async Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct)
@@ -105,6 +124,38 @@ public sealed partial class PowerShellStockSheetExecutor(string engineFolder, st
         // Not cancellable once started: a half-made sheet is worse than waiting.
         return await RunAsync(NewSheet, args, CreateTimeout, CancellationToken.None, "Making the sheet", wantsId: true).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// New-EsStockSheet.ps1 -Reactivate (inactive-report 5d, 2026-12-19): before the sheet it runs Set-EsItemActive.ps1 for
+    /// each inactive item ("Reactivate: RESULT Activated &lt;upc&gt; ..."); anything not Activated is left off the sheet.
+    /// ~11-23 s per item, so the timeout grows with the list.
+    /// </summary>
+    public async Task<SheetRun> CreateSheetAsync(string countsCsv, string comment, IReadOnlyCollection<long> reactivate, CancellationToken ct)
+    {
+        if (reactivate.Count == 0) return await CreateSheetAsync(countsCsv, comment, ct).ConfigureAwait(false);
+        var path = await WriteCsvAsync(countsCsv, ct).ConfigureAwait(false);
+        List<string> args = ["-Path", path, "-Reactivate"];
+        if (comment.Length > 0) { args.Add("-Comment"); args.Add(comment); }
+        var run = await RunAsync(NewSheet, args, CreateTimeout + TimeSpan.FromSeconds(60) * reactivate.Count, CancellationToken.None,
+            "Making the sheet", wantsId: true).ConfigureAwait(false);
+        var back = Reactivated(run.Output, reactivate);
+        return run with { Reactivated = back, NotReactivated = reactivate.Except(back).ToList() };
+    }
+
+    /// <summary>
+    /// The items the output says were turned back on: "RESULT Activated &lt;upc&gt; ..." (Set-EsItemActive's line, as
+    /// New-EsStockSheet passes it on), or "Skipped &lt;upc&gt; ... already active". A 12-digit UPC may carry a leading 0.
+    /// </summary>
+    public static IReadOnlyList<long> Reactivated(string output, IEnumerable<long> asked)
+    {
+        var on = new HashSet<long>();
+        foreach (Match m in ActivatedPattern().Matches(output))
+            if (long.TryParse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var u)) on.Add(u);
+        return asked.Where(on.Contains).ToList();
+    }
+
+    [GeneratedRegex(@"RESULT\s+(?:Activated\s+0*(\d{4,14})\b|Skipped\s+0*(\d{4,14})\b[^\r\n]*already active)", RegexOptions.IgnoreCase)]
+    private static partial Regex ActivatedPattern();
 
     public async Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct)
     {

@@ -1,0 +1,104 @@
+eStream Assistant - store PC hand-off 9b: items that ring up "item can't be found" after a receipt stock sheet
+================================================================================================================
+Give this file to Claude Code on the store PC. Start it in C:\eStreamAutomation with eStream Office open.
+Do the steps IN ORDER. Steps 1-3 are READ-ONLY (SQL SELECTs, the app log, looking at screens). Every step that changes
+eStream needs the owner's yes first. Practise changes ONLY on the TEST records (eStream-map.md, "TEST records":
+items A-G). Never post a TEST stock sheet: make it, check it, then the owner DELETES it in eStream.
+Deactivate prompt: always No (except step 4b, on TEST G only, with the owner's yes).
+
+THE PROBLEM
+Owner: some items on a receipt were added to stock with a stock sheet, the sheet was posted, then at the register
+the item scans as "item can't be found". The owner thinks these items are inactive in eStream.
+Owner checked one: searching the product's barcode on Item List > Active Items says "Not Found in Current List"; on
+the Inactive Items tab it is found. The register says "Item not found". So the product's barcode IS inactive.
+The app refuses an inactive barcode it looks up exactly, and its shelf-code / supplier-number matches only return
+ACTIVE items. So the most likely cause is B. Prove it or rule it out:
+  B. (most likely) The receipt row was matched (by shelf code, name, supplier number or "your earlier pick") to a
+     DIFFERENT, active UPC - a twin of the product. The stock sheet added stock to that twin; the product on the shelf
+     carries the inactive barcode, so it can't be sold and its stock is on the wrong item.
+  A. The stock went to the inactive barcode itself (Inventory has two rows with that BarCode, or a sheet line for it
+     was made outside the app's check). Check Inventory for duplicate BarCode rows.
+  C. The item was active when the sheet was made and something made it inactive later (TEST A and B were once
+     found inactive, not by the owner).
+  D. Something else. Say what.
+
+WHAT THE OWNER DOES
+1. Copy this file into the hand-off folder.
+2. Start Claude Code in C:\eStreamAutomation and say:
+   "Read store-pc-inactive.txt and do it step by step. Ask me before anything that changes eStream."
+3. Give Claude the items that rang up "can't be found": scan or type the barcode FROM THE PRODUCT (not the receipt),
+   and say which receipt it came from if you remember. 2-5 items is plenty.
+4. Step 4: be at the register for one test scan of TEST G.
+5. Bring inactive-report.txt back to the dev PC.
+
+STEP 1 - each item the owner names (read-only)
+For every barcode the owner gives (call it S = scanned barcode):
+a. Inventory: SELECT BarCode, Description, VendorCode, Inactive, Units, LastUpdated, LastCountDate, LastStockSheet,
+   LastRec FROM Inventory WHERE BarCode = S. Remember 12-digit barcodes may be stored with or without a leading 0:
+   try both.
+b. Products (the POS copy): SELECT BarCode, Description, Inactive, Status, Updated, LastUpdated FROM Products
+   WHERE BarCode = S (both forms again). Say if the row is missing.
+c. Look-alikes (the key check): other Inventory rows with the same VendorCode (shelf code), the same VendorItems
+   supplier item number, or nearly the same Description, with their BarCode, Inactive, Units, LastStockSheet,
+   LastCountDate, LastUpdated. If an ACTIVE twin's LastStockSheet is the receipt's sheet, that's cause B. Also
+   COUNT(*) of Inventory rows with BarCode = S (more than 1 = cause A).
+d. Which UPC did the stock sheet actually use? Look in the app log (%LOCALAPPDATA%\EstreamAssistant\logs, the day of
+   the receipt) and the receipt's stock sheet: find the row, the UPC it went to, and HOW it was matched ("matched by
+   shelf code / name / your earlier pick / scanned"). Also find the stock sheet detail table in the DB (the one
+   Publish-EsStockSheet checks) and list the sheet's line for this item.
+e. One line per item in the report, e.g.:
+   "S 0628915123456 ROOT BEER 2L: Inventory Inactive 1, Products Inactive 1; sheet 10790 used 628915123463
+    (active, matched by shelf code 43210); cause B."
+
+STEP 2 - how widespread is it (read-only)
+a. Count items where Inventory.Inactive and Products.Inactive disagree, and items in Inventory with no Products row
+   (and the other way). Give the counts plus 10 examples of each.
+b. Count inactive Inventory items whose Units (on hand) > 0. Give 10 examples with LastUpdated. These are probably
+   the ones the owner will hit next.
+b2. Count shelf codes (VendorCode, ignoring blank and "New Item ...") shared by an ACTIVE and an INACTIVE item, and
+   the same for VendorItems supplier item numbers. Give 10 examples of each (both barcodes, descriptions, Units).
+   These are the twins a receipt can match to the wrong one.
+c. Over the last 30 days, which Inventory rows went Inactive = 1 (LastUpdated in that window)? Any pattern (same time,
+   same day as a sheet post or a SAVE from the app, eStream Server's big UPDATE [Products])?
+d. Lanes table: list the lanes and anything that shows when they last got changes. If a lane keeps its own product
+   table you can read without changing anything, check the step 1 barcodes there too. Don't change a lane.
+
+STEP 3 - how eStream turns an item back on (look only, nothing pressed that saves)
+a. Item List > Inactive Items tab: map it the way eStream-map.md maps the other tabs (search box, grid columns,
+   buttons and their names, any "Reactivate"/"Activate" button, any prompt it shows). Screenshot welcome.
+b. Is there another way: the item editor (a checkbox on the Item tab?), right-click menu, Import Selection, or the
+   Item List's New Item box ("This item is already active as ..." is shown for active items; what does it say for an
+   inactive UPC)? Report each way found. Do not click Save or Activate.
+c. Does any table besides Inventory.Inactive and Products.Inactive change when an item is reactivated? (Answer this in
+   step 4 by comparing rows before and after.)
+
+STEP 4 - one real reactivation, TEST G only (owner's yes for each change)
+a. Before: Inventory and Products rows for TEST G 2999990000061 (all columns), saved to the report folder.
+b. Owner deactivates TEST G by hand (owner's yes; answer the prompt Yes for this one item only). Read both rows
+   again: which columns changed (Inactive, Updated, LastUpdated, Status, anything else)?
+c. Make a TEST stock sheet with TEST G count 1 using New-EsStockSheet.ps1 -DryRun first, then for real (owner's yes).
+   Does eStream import an inactive item onto a sheet, skip it, or show a message? Report it. The owner DELETES the
+   sheet. Do not post.
+d. Reactivate TEST G the way step 3 found (owner's yes). Read both rows again and diff against 4a.
+   PASS = they match 4a except LastUpdated/Updated.
+e. Wait for the lane to get changes (~10 minutes, or check the Lanes info from 2d). Owner scans TEST G at the register:
+   it should ring up at 99.99. VOID it, don't sell it. Report what the register showed, and how long it took.
+
+STEP 5 - script: Set-EsItemActive.ps1 (only if step 4 worked; backup any changed module file as .bak-activate)
+a. New script, same style as Set-EsItem.ps1: -Upc <barcode> [-DryRun]. Refuses an item that is already active
+   ("SKIP already active") or not in Inventory. Goes to the Inactive Items tab (or the way step 4 used), finds the
+   exact UPC (header/row check like Set-EsItem), activates it, then reads back Inventory.Inactive and
+   Products.Inactive from the DB. Ends with one line: RESULT Activated / Skipped / Unverified / Failed <message>.
+   -DryRun finds the row, says what it would press, presses nothing.
+b. Test: owner deactivates TEST G again (owner's yes), Set-EsItemActive.ps1 -DryRun, then for real (owner's yes).
+   Paste both RESULT lines and the timings.
+c. Also: what does Set-EsItem.ps1 say for an inactive item today (it should Skip "item inactive")? Report the exact
+   text.
+
+REPORT BACK: inactive-report.txt in the hand-off folder
+- Step 1: one line per owner item with the cause (A/B/C/D) and the evidence.
+- Step 2: the counts and examples.
+- Steps 3-4: the Inactive Items tab map, which columns change on deactivate/reactivate, whether eStream puts an
+  inactive item on a sheet, the register result and how long the lane took.
+- Step 5: the script (whole file), backups made, RESULT lines.
+- Anything that looked wrong (screenshots welcome).

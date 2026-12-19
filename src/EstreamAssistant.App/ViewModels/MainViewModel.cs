@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -86,7 +86,21 @@ public sealed partial class MainViewModel : ObservableObject
     public Func<NewItemViewModel, bool> ShowNewItem { get; set; } = _ => false;
 
     /// <summary>A barcode just scanned that isn't in eStream (the item box offers New item…); "" = none.</summary>
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUnknownBarcode))] private string _unknownBarcode = "";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUnknownBarcode), nameof(ShowItemPopup))] private string _unknownBarcode = "";
+
+    /// <summary>
+    /// The Building tab's item box is a popup in the middle of the tab (owner, 2026-12-19): it opens when an item is
+    /// scanned or looked up and closes with Close or Esc.
+    /// </summary>
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowItemPopup))] private bool _isItemPopupOpen;
+    public bool ShowItemPopup => IsItemPopupOpen && (CurrentItem is not null || HasUnknownBarcode);
+
+    [RelayCommand]
+    private void CloseItemPopup()
+    {
+        IsItemPopupOpen = false;
+        Edit = null; // a half-typed change isn't kept out of sight
+    }
     public bool HasUnknownBarcode => UnknownBarcode.Length > 0 && CurrentItem is null;
 
     /// <summary>The markup/margin a new item in <paramref name="category"/> gets (Settings > Pricing).</summary>
@@ -272,12 +286,15 @@ public sealed partial class MainViewModel : ObservableObject
         _chat.AddContextNote($"[SAVE at {DateTime.Now:HH:mm}: saved by the owner] {r.Summary} Rows: {RowsNote(rows)}");
         RefreshPending();
         // The item card may show old values now.
+        // (The item popup stays open or closed as it was: a refresh isn't a new scan.)
+        var popupWasOpen = IsItemPopupOpen;
         if (CurrentItem is not null && rows.Any(x => x.Upc == CurrentItem.Upc))
             await LookupUpcAsync(CurrentItem.UpcText, fromScan: false);
         // A barcode the item box showed as "Not in eStream" may be made now: show the item, not New item… again
         // (hand-off 7: TEST G's New item… stayed in the item box after it was saved and was opened again).
         else if (UnknownBarcode.Length > 0)
             await ShowItemCardAsync(UnknownBarcode);
+        IsItemPopupOpen = popupWasOpen;
         RunFinished?.Invoke(this, EventArgs.Empty);
     }
 
@@ -406,6 +423,7 @@ public sealed partial class MainViewModel : ObservableObject
     private async Task StartEdit()
     {
         if (CurrentItem is null) return;
+        IsItemPopupOpen = true; // the form is in the item popup
         var item = CurrentItem.Item;
         if (item.Inactive) { Edit = null; Add(FeedKind.App, "This item is inactive, so it can't be changed."); return; }
         var category = _settings.MarginSource == Core.Pricing.MarginSource.Category ? await CategoryOfAsync(item.CategoryId) : null;
@@ -519,7 +537,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private string _scanText = "";
     [ObservableProperty] private bool _isBusy;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUnknownBarcode))] private ItemCardViewModel? _currentItem;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasUnknownBarcode), nameof(ShowItemPopup))] private ItemCardViewModel? _currentItem;
 
     [ObservableProperty] private StatusLevel _eStreamStatus;
     [ObservableProperty] private string _eStreamStatusText = "Checking eStream…";
@@ -918,6 +936,7 @@ public sealed partial class MainViewModel : ObservableObject
             UnknownBarcode = "";
             CurrentItem = new ItemCardViewModel(r.Item, r.Note, _codes);
             _ = CurrentItem.LoadContextAsync(_lookup);
+            IsItemPopupOpen = true;
         }
         catch (Exception ex) { _log.Error($"UPC lookup failed for {code}", ex); }
     }
@@ -945,6 +964,7 @@ public sealed partial class MainViewModel : ObservableObject
                     Edit = null;
                     CurrentItem = null;
                     UnknownBarcode = Core.Upc.UpcNormalizer.Normalize(code);
+                    IsItemPopupOpen = true;
                     ItemShownRequested?.Invoke(this, EventArgs.Empty);
                 }
                 return null;
@@ -953,6 +973,7 @@ public sealed partial class MainViewModel : ObservableObject
             UnknownBarcode = "";
             CurrentItem = new ItemCardViewModel(r.Item, r.Note, _codes);
             _ = CurrentItem.LoadContextAsync(_lookup);
+            IsItemPopupOpen = true;
             ItemShownRequested?.Invoke(this, EventArgs.Empty);
             var line = $"{(fromScan ? "Scanned" : "Found")}: {r.Item.Description} ({r.Item.Upc}) {CurrentItem.PriceText}";
             if (r.Item.Inactive) line += "  [INACTIVE]";

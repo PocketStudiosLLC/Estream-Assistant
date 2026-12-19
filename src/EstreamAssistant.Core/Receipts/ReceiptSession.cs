@@ -73,7 +73,11 @@ public sealed record PriceRule(PricingMode Mode, decimal Pct, bool ApplyEndings)
 }
 
 /// <summary>Counts for a receipt's stock sheet (Count = on hand + received), the lines they came from, and the lines left out.</summary>
-public sealed record ReceivedCounts(IReadOnlyList<Counts.CountRow> Rows, IReadOnlyList<int> Lines, IReadOnlyList<string> Problems);
+public sealed record ReceivedCounts(IReadOnlyList<Counts.CountRow> Rows, IReadOnlyList<int> Lines, IReadOnlyList<string> Problems)
+{
+    /// <summary>Items on <see cref="Rows"/> that are switched off (inactive) in eStream: turned back on before the sheet.</summary>
+    public IReadOnlyList<long> Reactivate { get; init; } = [];
+}
 
 public enum ReceiptLineStatus
 {
@@ -426,7 +430,9 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     /// on hand only once. Lines already on a stock sheet are left out (imports add up in eStream).
     /// <paramref name="lineNumbers"/> empty = every line.
     /// </summary>
-    public async Task<ReceivedCounts> ToReceivedCountsAsync(IReadOnlyCollection<int> lineNumbers, CancellationToken ct = default)
+    /// <param name="includeInactive">The owner said to turn inactive items back on: their lines go on the sheet too
+    /// (<see cref="ReceivedCounts.Reactivate"/>). Otherwise they are left out.</param>
+    public async Task<ReceivedCounts> ToReceivedCountsAsync(IReadOnlyCollection<int> lineNumbers, CancellationToken ct = default, bool includeInactive = false)
     {
         List<ReceiptLine> lines;
         Dictionary<int, int?> onSheet;
@@ -444,7 +450,7 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
             else if (onSheet.TryGetValue(l.Number, out var sheet)) problems.Add($"Line {l.Number} ({name}) is already on stock sheet {sheet?.ToString(CultureInfo.InvariantCulture) ?? "(number unknown)"}.");
             else if (l.Status == ReceiptLineStatus.Unreadable) problems.Add($"Line {l.Number} couldn't be read.");
             else if (l.Item is null) problems.Add($"Line {l.Number} ({name}): no item picked.");
-            else if (l.Item.Inactive) problems.Add($"Line {l.Number} ({name}) is inactive.");
+            else if (l.Item.Inactive && !includeInactive) problems.Add($"Line {l.Number} ({name}) is switched off (inactive) in eStream.");
             else if (l.Input.PriceOnly) problems.Add($"Line {l.Number} ({name}) is a price list row: nothing was received.");
             else if (l.ReceivedUnits is not > 0) problems.Add($"Line {l.Number} ({name}): no {(l.Qty is > 0 ? "case size in eStream" : "quantity")}.");
             else take.Add(l);
@@ -452,6 +458,7 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
 
         var rows = new List<Counts.CountRow>();
         var used = new List<int>();
+        var reactivate = new List<long>();
         foreach (var g in take.GroupBy(l => l.Item!.Upc))
         {
             var received = g.Sum(l => l.ReceivedUnits!.Value);
@@ -464,10 +471,12 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
             var note = item.OnHand < 0
                 ? $"on hand {N(item.OnHand)} treated as 0 + {from} = count {N(count)}"
                 : $"on hand {N(item.OnHand)} + {from} = count {N(count)}";
+            if (item.Inactive) note += " (switched off in eStream: turned back on first)";
             rows.Add(new Counts.CountRow(item.Upc, item.Description, count, item.OnHand, item.UnitCost, DateTime.Now, item.Sold, note));
             used.AddRange(g.Select(l => l.Number));
+            if (item.Inactive) reactivate.Add(item.Upc);
         }
-        return new(rows, used.Order().ToList(), problems);
+        return new(rows, used.Order().ToList(), problems) { Reactivate = reactivate };
     }
 
     /// <summary>
@@ -475,18 +484,22 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
     /// The owner confirms the counts first (StockCounts' confirmation window). Used by the receipt table's button
     /// and by Claude (receipt_stock_sheet).
     /// </summary>
+    /// <param name="reactivate">The owner said yes to turning the receipt's inactive items back on in eStream.</param>
     public async Task<(Counts.SheetRun Run, ReceivedCounts Counts)> MakeStockSheetAsync(Counts.StockCounts counts,
-        IReadOnlyCollection<int> lineNumbers, CancellationToken ct = default)
+        IReadOnlyCollection<int> lineNumbers, CancellationToken ct = default, bool reactivate = false)
     {
-        var rc = await ToReceivedCountsAsync(lineNumbers, ct).ConfigureAwait(false);
+        var rc = await ToReceivedCountsAsync(lineNumbers, ct, includeInactive: reactivate).ConfigureAwait(false);
         if (rc.Rows.Count == 0)
             return (new(false, "Nothing to add from this receipt. " + string.Join(" ", rc.Problems.Take(6)), ""), rc);
         string comment;
         lock (_gate) comment = ReceiptNames.SheetComment(Store, Date, Source, Name);
         var notes = new List<string>
         {
-            "Receipt: count = on hand + received (negative on hand counts as 0). Post it on the Stock counts tab.",
+            "Receipt: count = on hand + received (negative on hand counts as 0). Post it with Post beside the receipt on the Building tab.",
         };
+        if (rc.Reactivate.Count > 0)
+            notes.Add($"SWITCHED OFF in eStream, turned back on first (about 20 seconds each): " +
+                string.Join("; ", rc.Rows.Where(r => rc.Reactivate.Contains(r.Upc)).Select(r => r.Description)) + ". They ring up at the register about 3 minutes later.");
         // Owner's rule: a negative on hand counts as 0, so posting adds MORE than was received. Fine for a fresh
         // delivery; for an old receipt those goods were probably sold already (test 3: a 4-week-old Costco receipt,
         // HALF & HALF on hand -36 + 10 received -> +46).
@@ -497,9 +510,19 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
                 (negative.Count > 5 ? $"; and {negative.Count - 5} more" : "") +
                 ". If those goods are already sold, cancel and leave them out.");
         notes.AddRange(rc.Problems.Select(p => "Left out: " + p));
-        var run = await counts.CreateSheetAsync(rc.Rows, comment, ct, notes).ConfigureAwait(false);
+        var run = await counts.CreateSheetAsync(rc.Rows, comment, ct, notes, rc.Reactivate).ConfigureAwait(false);
+        // Items that couldn't be turned back on were left off the sheet: their lines stay for another one.
+        var onIt = rc.Rows.Where(r => !run.NotReactivated.Contains(r.Upc)).ToList();
+        var lines = run.NotReactivated.Count == 0 ? rc.Lines : LinesFor(rc.Lines, onIt.Select(r => r.Upc).ToHashSet());
         // A sheet that came out wrong doesn't count: the lines can go on a new one once it's deleted in eStream.
-        if (run.Ok || counts.HasSheetFor(rc.Rows)) MarkOnStockSheet(rc.Lines, run.SheetId);
+        if (run.Ok || (onIt.Count > 0 && counts.HasSheetFor(onIt))) MarkOnStockSheet(lines, run.SheetId);
+        // Turned back on: match those lines again so they stop showing "switched off".
+        if (run.Reactivated.Count > 0)
+        {
+            List<int> again;
+            lock (_gate) again = _lines.Values.Where(l => l.Item is { } i && run.Reactivated.Contains(i.Upc)).Select(l => l.Number).ToList();
+            foreach (var n in again) await RematchAsync(n, ct).ConfigureAwait(false);
+        }
         return (run, rc);
     }
 
@@ -529,6 +552,19 @@ public sealed class ReceiptSession(ItemLookupService lookup, Func<IReadOnlyColle
         }
         if (n > 0) Changed?.Invoke(this, EventArgs.Empty);
         return n;
+    }
+
+    private List<int> LinesFor(IEnumerable<int> lineNumbers, HashSet<long> upcs)
+    {
+        lock (_gate) return lineNumbers.Where(n => _lines.TryGetValue(n, out var l) && l.Item is { } i && upcs.Contains(i.Upc)).ToList();
+    }
+
+    /// <summary>Matches a line again with the same input (the item changed in eStream, e.g. turned back on).</summary>
+    private async Task RematchAsync(int lineNumber, CancellationToken ct)
+    {
+        ReceiptLine? old;
+        lock (_gate) old = _lines.GetValueOrDefault(lineNumber);
+        if (old is not null) await SetLinesAsync("", [old.Input], ct).ConfigureAwait(false);
     }
 
     public void MarkOnStockSheet(IEnumerable<int> lineNumbers, int? sheetId)

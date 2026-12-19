@@ -162,6 +162,8 @@ public partial class App : Application
         mainVm.Drafter = drafter;
         mainVm.PendingReceipts.MakeNewItem = hints => mainVm.OpenNewItemAsync(hints);
         mainVm.PendingReceipts.RuleFor = mainVm.RuleForAsync;
+        // Post beside a receipt on the Building tab: the Stock counts tab's guarded POST (post check, typed number).
+        mainVm.PendingReceipts.PostSheet = id => mainVm.Counts?.PostSheetAsync(id) ?? Task.CompletedTask;
         _log.Info(receiptFolder.Start() ? $"Watching {receiptFolder.Inbox} for receipts." : $"No receipts folder at {receiptFolder.Inbox}; not watching.");
         counts.WorkStarted += (_, what) => mainVm.ShowWorking(what, !counts.IsMock);
         counts.WorkFinished += (_, _) => mainVm.HideWorking();
@@ -363,7 +365,8 @@ public partial class App : Application
                     // --help "stock sheet"  (opens the ? window, searching for that; "" for none; the next --snap shows it)
                     var help = new HelpWindow(_ => { }) { Owner = window };
                     help.Show();
-                    if (value == "#tabs") help.HelpTabs.SelectedIndex = 1; // the "The tabs" tab
+                    if (value == "#tabs") help.HelpTabs.SelectedIndex = 2; // the "The tabs" tab
+                    else if (value == "#can") help.HelpTabs.SelectedIndex = 1; // "What you can do"
                     else help.SearchBox.Text = value;
                     _snapWindow = help;
                     break;

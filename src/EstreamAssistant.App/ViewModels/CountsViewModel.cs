@@ -233,6 +233,14 @@ public sealed partial class CountsViewModel : ObservableObject
         Status = _counts.SetSheetNumber(sheet.Record.Created, n.Value) ?? $"Sheet number {n} saved.";
     }
 
+    /// <summary>The same guarded POST for a sheet by number (Post on a Building tab receipt).</summary>
+    public Task PostSheetAsync(int id)
+    {
+        var sheet = Sheets.FirstOrDefault(s => s.Record.SheetId == id);
+        if (sheet is null) { ShowResult($"Sheet {id} NOT posted", $"Sheet {id} isn't on the Stock counts list, so it can't be posted from the app.", StatusLevel.Bad); return Task.CompletedTask; }
+        return PostAsync(sheet);
+    }
+
     /// <summary>F6.4: post check (dry run), then the owner types the sheet number, then POST. NO UNDO.</summary>
     [RelayCommand]
     private async Task PostAsync(SheetViewModel? sheet)

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -27,13 +27,28 @@ public sealed partial class SavedReceiptCardViewModel(SavedReceipt record) : Obs
     [NotifyPropertyChangedFor(nameof(StateText), nameof(Level))]
     private bool _isDone;
 
+    /// <summary>The receipt's stock sheet that can be posted now (made, not posted, not blocked); null = none.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StateText), nameof(Level), nameof(CanPost), nameof(PostToolTip))]
+    private int? _postSheetId;
+
+    /// <summary>Why the receipt's unposted sheet can't be posted from here (e.g. it came out wrong); null = it can.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StateText))]
+    private string? _sheetProblem;
+
+    public bool CanPost => PostSheetId is not null && !IsDone;
+    public string PostToolTip => PostSheetId is int id ? $"Post stock sheet {id}: post check first, then type the number. NO UNDO." : "";
+
     public string Id => Record.Id;
     public string Title => Record.Title;
     public string Detail => $"{Record.Lines.Count} row{(Record.Lines.Count == 1 ? "" : "s")} · saved {Record.Saved:MMM d, h:mm tt}"
         + (Record.Name.Length > 0 && ReceiptNames.Title(Record.Store, Record.Date, Record.Source) is { Length: > 0 } auto ? $"\n{auto}" : "");
     public string StateText => IsDone ? "Done: ready to finish"
         : Record.NeedsOwner > 0 ? $"{Record.NeedsOwner} to do"
-        : Record.OnSheet.Count > 0 ? "Stock sheet made: post it" : "Ready for a stock sheet";
+        : PostSheetId is not null ? "Stock sheet made"
+        : SheetProblem is { } p ? p
+        : "Ready for a stock sheet";
     public StatusLevel Level => IsDone ? StatusLevel.Ok : Record.NeedsOwner > 0 ? StatusLevel.Warn : StatusLevel.Unknown;
 }
 
@@ -92,8 +107,8 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
     public string ItemText => Line.Item is { } i ? $"{i.Description}  (UPC {i.Upc})" : "";
     public string StockText => onSheet.Yes ? $"On stock sheet {onSheet.Sheet?.ToString(CultureInfo.InvariantCulture) ?? "(number unknown)"}"
         : Line.Input.Skipped ? "Left out"
-        : Line.Status == ReceiptLineStatus.Inactive ? "Inactive in eStream: left out"
-        : Line.ReceivedUnits is { } r ? $"Adds {r.ToString("0.##", CultureInfo.InvariantCulture)} unit{(r == 1 ? "" : "s")}"
+        : Line.ReceivedUnits is { } r ? (Line.Status == ReceiptLineStatus.Inactive ? "Switched off in eStream (won't ring up). Make stock sheet asks to turn it back on. " : "")
+          + $"Adds {r.ToString("0.##", CultureInfo.InvariantCulture)} unit{(r == 1 ? "" : "s")}"
           + (Line.ReceivedMath.Contains('×') || Line.ReceivedMath.Contains("owner") ? $" ({Line.ReceivedMath})" : "")
         : "";
     public bool NeedsYou => Question is not null;
@@ -124,7 +139,7 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
     /// <summary>Answered by the owner (scan, pick, units) and not on a sheet yet: "Ask again" undoes the answers.</summary>
     public bool CanAskAgain => Line.Input.HasAnswers && !onSheet.Yes && !IsLeftOut;
     public string StatusText => onSheet.Yes ? "On sheet" : Line.Input.Skipped ? "Left out" : Line.WaitingForNewItem ? "New: SAVE it" : Question is null
-        ? (Line.Status == ReceiptLineStatus.Inactive ? "Inactive" : "Ready")
+        ? (Line.Status == ReceiptLineStatus.Inactive ? "Switched off" : "Ready")
         : Question.Kind switch
         {
             QuestionKind.ScanBarcode => "Scan barcode",
@@ -134,8 +149,9 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
             QuestionKind.Units => "Units?",
             _ => "Check it",
         };
-    public StatusLevel Level => onSheet.Yes ? StatusLevel.Ok : Question is not null || Line.WaitingForNewItem ? StatusLevel.Warn
-        : Line.Input.Skipped || Line.Status == ReceiptLineStatus.Inactive ? StatusLevel.Unknown : StatusLevel.Ok;
+    public StatusLevel Level => onSheet.Yes ? StatusLevel.Ok
+        : Question is not null || Line.WaitingForNewItem || (Line.Status == ReceiptLineStatus.Inactive && !Line.Input.Skipped) ? StatusLevel.Warn
+        : Line.Input.Skipped ? StatusLevel.Unknown : StatusLevel.Ok;
     [ObservableProperty] private bool _isCurrent;
 }
 
@@ -348,8 +364,13 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     public ObservableCollection<SavedRowViewModel> Rows { get; } = [];
     public bool HasPictures => Pictures.Count > 0;
     /// <summary>A PDF the app couldn't draw in the receipt box: only the file to open.</summary>
-    public bool HasPdfOnly => _open is not null && Pictures.Count == 0 && !_drawingPdf && _open.Files.Any(f => f.StoredAs.Length > 0);
+    public bool HasPdfOnly => _open is { } o && Pictures.Count == 0 && !_drawingPdf && MissingPictures.Length == 0
+        && o.Files.Any(f => f.StoredAs.Length > 0 && _saved.OriginalPath(o, f) is { } path && File.Exists(path));
     public bool NoPictures => _open is not null && Pictures.Count == 0 && !_drawingPdf && !HasPdfOnly;
+    /// <summary>The receipt had pictures, but none of them (nor its original file) can be shown now. "" = not so.</summary>
+    [ObservableProperty] private string _missingPictures = "";
+    public string NoPicturesText => MissingPictures.Length > 0 ? MissingPictures : "No picture was saved with this receipt.";
+    partial void OnMissingPicturesChanged(string value) => OnPropertyChanged(nameof(NoPicturesText));
     /// <summary>The receipt's PDF is being drawn into the receipt box.</summary>
     public bool DrawingPdf => _drawingPdf;
     private bool _drawingPdf;
@@ -445,11 +466,47 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             if (card is null) Receipts.Add(card = new SavedReceiptCardViewModel(r));
             else card.Record = r;
             card.IsDone = IsDone(r);
+            (card.PostSheetId, card.SheetProblem) = SheetToPost(r);
         }
         if (_open is not null && pending.All(p => p.Id != _open.Id)) Close();
         OnPropertyChanged(nameof(TabHeader));
         OnPropertyChanged(nameof(HasReceipts));
         OnPropertyChanged(nameof(EmptyText));
+    }
+
+    /// <summary>
+    /// The receipt's first stock sheet that is made but not posted, if the app can post it (Post on the card), else why
+    /// not. Sheets the app doesn't know any more (deleted, taken off the list) are passed over.
+    /// </summary>
+    private (int? Id, string? Problem) SheetToPost(SavedReceipt r)
+    {
+        if (_counts is null) return (null, null);
+        var sheets = _counts.Sheets;
+        string? problem = null;
+        foreach (var id in r.OnSheet.Values.Distinct().Order())
+        {
+            if (id is not int sheet) { problem ??= "Stock sheet made: enter its number on Stock counts"; continue; }
+            var rec = sheets.FirstOrDefault(s => s.SheetId == sheet);
+            if (rec is null || rec.Posted || rec.Gone) continue;
+            if (_counts.PostBlockedReason(sheet) is null) return (sheet, null);
+            problem ??= rec.Failed ? $"Sheet {sheet} is NOT right: see Stock counts" : $"Sheet {sheet}: see Stock counts";
+        }
+        return (null, problem);
+    }
+
+    /// <summary>Set by the app: the Stock counts tab's guarded POST (post check, typed number) for this sheet.</summary>
+    public Func<int, Task>? PostSheet { get; set; }
+
+    /// <summary>Post on a receipt card: the same guarded POST as the Stock counts tab, for the receipt's sheet.</summary>
+    [RelayCommand]
+    private async Task PostReceiptSheet(SavedReceiptCardViewModel? card)
+    {
+        if (card?.PostSheetId is not int id || PostSheet is null || _counts is null) return;
+        if (_counts.IsRunning) { Status = "Wait: eStream is busy with another job."; return; }
+        _log.Info($"Building tab: Post pressed for sheet {id} ({card.Title}).");
+        await PostSheet(id);
+        RefreshList();
+        if (_session is not null) RefreshOpen();
     }
 
     /// <summary>Every row is on a posted stock sheet, left out, or inactive.</summary>
@@ -494,9 +551,34 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         Zoom = 1.0;
         Status = "";
         Pictures.Clear();
-        foreach (var p in record.Pictures) Pictures.Add(new SavedPictureViewModel(Load(_saved.PicturePath(record, p)), p.Label));
-        // No pictures were saved (a PDF sent to Claude as it is): draw the PDF's pages in the receipt box instead.
-        var pdf = Pictures.Count == 0 ? record.Files.FirstOrDefault(f => f.StoredAs.Length > 0 && f.MediaType == ReceiptIngest.PdfType) : null;
+        MissingPictures = "";
+        var shown = record.Pictures.Select(p => (p, Image: Load(_saved.PicturePath(record, p)))).ToList();
+        foreach (var (p, image) in shown.Where(x => x.Image is not null)) Pictures.Add(new SavedPictureViewModel(image, p.Label));
+        var missing = shown.Count(x => x.Image is null);
+        if (missing > 0 && Pictures.Count == 0)
+        {
+            // The pictures the app saved can't be shown (deleted, or unreadable): fall back to the receipt's own file,
+            // which is kept with it until the receipt is finished or deleted.
+            _log.Warn($"Receipt {record.Id}: {missing} of {shown.Count} saved picture(s) can't be shown; trying the original file.");
+            foreach (var f in record.Files.Where(f => f.StoredAs.Length > 0 && f.MediaType.StartsWith("image/", StringComparison.Ordinal)))
+                if (_saved.OriginalPath(record, f) is { } orig && Load(orig) is { } img)
+                    Pictures.Add(new SavedPictureViewModel(img, record.Files.Count > 1 ? f.FileName : ""));
+        }
+        else if (missing > 0)
+        {
+            // Some pictures are there: keep their numbers so the row highlights stay on the right picture.
+            Pictures.Clear();
+            foreach (var (p, image) in shown) Pictures.Add(new SavedPictureViewModel(image, image is null ? $"{p.Label} (picture missing)".Trim() : p.Label));
+        }
+        // No pictures (a PDF sent to Claude as it is, or the saved pictures are gone): draw the PDF's pages instead.
+        var pdf = Pictures.Count == 0 ? record.Files.FirstOrDefault(f => f.StoredAs.Length > 0 && f.MediaType == ReceiptIngest.PdfType
+                                                                         && _saved.OriginalPath(record, f) is { } fp && File.Exists(fp)) : null;
+        if (Pictures.Count == 0 && pdf is null && (record.Pictures.Count > 0 || record.Files.Any(f => f.StoredAs.Length > 0)))
+        {
+            MissingPictures = $"This receipt's pictures are missing from {Path.Combine(_saved.PendingFolder, record.Id)}. " +
+                              "The rows are all here: work from the paper receipt.";
+            _log.Warn($"Receipt {record.Id}: no picture or original file left to show.");
+        }
         _drawingPdf = pdf is not null;
         _located = new Dictionary<int, LinePlace>();
         _currentLine = 0;
@@ -630,7 +712,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         OpenTitle = _open.Title;
         if (!IsRenaming) NameText = _open.Title;
         var done = lines.Count(l => onSheet.ContainsKey(l.Number));
-        var ready = lines.Count(l => !onSheet.ContainsKey(l.Number) && !l.Input.Skipped && l.Item is { Inactive: false } && l.ReceivedUnits > 0
+        var ready = lines.Count(l => !onSheet.ContainsKey(l.Number) && !l.Input.Skipped && l.Item is not null && l.ReceivedUnits > 0
                                      && _questions.All(q => !q.Covers(l.Number)));
         _openCounts = (ready, _questions.Count);
         OpenSummary = string.Join(" · ", new[]
@@ -644,7 +726,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
         var isDone = _counts is not null && _session.IsDoneWith(_counts.Sheets);
         DoneText = isDone ? "All done: every row is on a posted stock sheet (or left out). Press Done to file the receipt in Receipts\\Done."
             : _questions.Count == 0 && ready > 0 ? $"Nothing left to ask. Make the stock sheet for the {ready} ready row{(ready == 1 ? "" : "s")}."
-            : _questions.Count == 0 && onSheet.Count > 0 ? "The stock sheet is made. Post it on the Stock counts tab (the stock changes then), then press Done here."
+            : _questions.Count == 0 && onSheet.Count > 0 ? "The stock sheet is made. Press Post beside the receipt on the left (the stock changes then), then press Done here."
             : _questions.Count == 0 ? "Nothing left to ask, and no row can go on a stock sheet. Press Done to file the receipt."
             : "";
 
@@ -941,7 +1023,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
     /// <summary>The rows that can go on a stock sheet now: an item, units, nothing to ask, not on a sheet yet.</summary>
     private List<int> ReadyLines() => _session is null ? []
         : _session.Lines.Where(l => !_session.LinesOnStockSheets.ContainsKey(l.Number) && !l.Input.Skipped
-                                    && l.Item is { Inactive: false } && l.ReceivedUnits > 0 && ReceiptQuestions.For(l) is null)
+                                    && l.Item is not null && l.ReceivedUnits > 0 && ReceiptQuestions.For(l) is null)
             .Select(l => l.Number).ToList();
 
     private bool CanMakeStockSheet() => _session is not null && _counts is { IsRunning: false } && ReadyLines().Count > 0;
@@ -994,10 +1076,17 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
                 $"{ready.Count} ready row{(ready.Count == 1 ? "" : "s")} now?\n\nThe others stay here, and can go on another sheet later."))
             return;
         var session = _session;
-        var (run, rc) = await Task.Run(() => session.MakeStockSheetAsync(_counts, ready));
+        // Inactive-report (2026-12-19): an item switched off in eStream can't ring up, and the sheet script leaves it out.
+        // The owner decides: turn it back on first (New-EsStockSheet -Reactivate), or leave it off the sheet.
+        var reactivate = ReceiptReactivation.Ask(session.Lines, ready, Confirm, _log);
+        if (!reactivate.Yes) ready = ready.Except(reactivate.Lines).ToList();
+        if (ready.Count == 0) { Status = "No stock sheet made: the only ready rows are switched off in eStream."; return; }
+        var (run, rc) = await Task.Run(() => session.MakeStockSheetAsync(_counts, ready, reactivate: reactivate.Yes));
         Save();
         Status = run.Ok && run.SheetId is int id
-            ? $"Stock sheet {id} made ({rc.Rows.Count} item{(rc.Rows.Count == 1 ? "" : "s")}). The stock isn't added yet: post it on the Stock counts tab."
+            ? $"Stock sheet {id} made ({rc.Rows.Count - run.NotReactivated.Count} item{(rc.Rows.Count - run.NotReactivated.Count == 1 ? "" : "s")}). The stock isn't added yet: press Post beside the receipt on the left."
+              + (run.Reactivated.Count > 0 ? $" Turned {run.Reactivated.Count} item{(run.Reactivated.Count == 1 ? "" : "s")} back on: {(run.Reactivated.Count == 1 ? "it rings" : "they ring")} up in about 3 minutes." : "")
+              + (run.NotReactivated.Count > 0 ? $" {run.NotReactivated.Count} couldn't be turned back on and {(run.NotReactivated.Count == 1 ? "was" : "were")} left off." : "")
             : run.Message;
         // Costco item numbers the items don't have yet: the stock sheet only holds UPC and count, so the shelf codes go
         // to Pending changes (the item's Vendor tab) for SAVE.
@@ -1128,6 +1217,7 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
 
     private ImageSource? Load(string path)
     {
+        if (!File.Exists(path)) { _log.Warn($"Receipt picture {path} isn't there any more."); return null; }
         try
         {
             var bmp = new BitmapImage();
