@@ -172,7 +172,7 @@ public sealed partial class MainViewModel : ObservableObject
         UnknownBarcode.Length == 0 ? Task.CompletedTask : OpenNewItemAsync(new NewItemHints { Upc = UnknownBarcode, Reason = "New item, scanned" });
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(DryRunCommand), nameof(SaveCommand), nameof(ClearPendingCommand), nameof(StageReceiptCommand), nameof(ReceiptStockSheetCommand), nameof(SaveReceiptForLaterCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DryRunCommand), nameof(SaveCommand), nameof(ClearPendingCommand), nameof(StageReceiptCommand), nameof(ReceiptStockSheetCommand), nameof(SaveReceiptForLaterCommand), nameof(TurnBackOnCommand))]
     private bool _isWorking;
 
     [ObservableProperty] private string _workingText = "";
@@ -425,7 +425,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (CurrentItem is null) return;
         IsItemPopupOpen = true; // the form is in the item popup
         var item = CurrentItem.Item;
-        if (item.Inactive) { Edit = null; Add(FeedKind.App, "This item is inactive, so it can't be changed."); return; }
+        if (item.Inactive) { Edit = null; Add(FeedKind.App, "This item is switched off (inactive) in eStream, so it can't be changed. Press Turn back on first."); return; }
         var category = _settings.MarginSource == Core.Pricing.MarginSource.Category ? await CategoryOfAsync(item.CategoryId) : null;
         if (CurrentItem?.Item.Upc != item.Upc) return; // another item was scanned meanwhile
         Edit = new ItemEditViewModel(item, _settings, _pending.Rows.FirstOrDefault(r => r.Upc == item.Upc)?.Request, category);
@@ -502,6 +502,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnCurrentItemChanged(ItemCardViewModel? value)
     {
         if (Edit is not null && Edit.Item.Upc != value?.Upc) Edit = null;
+        TurnBackOnCommand.NotifyCanExecuteChanged();
     }
 
     /// <summary>Raised when the chat box should get focus (after Claude asks a question).</summary>

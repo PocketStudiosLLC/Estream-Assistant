@@ -47,6 +47,8 @@ public sealed record StockSheetRecord
     public string Problem { get; init; } = "";
     /// <summary>The sheet isn't in eStream any more (deleted there, test 4: sheet 10763).</summary>
     public bool Gone { get; init; }
+    /// <summary>Posted (closed) in eStream itself, not from the app (hand-off 10: such sheets still showed Post).</summary>
+    public bool PostedInEStream { get; init; }
     /// <summary>When the owner took this (deleted in eStream) sheet off the app's list with Delete…; null = still listed.</summary>
     public DateTime? Removed { get; init; }
 }
@@ -107,6 +109,12 @@ public interface IStockSheetExecutor
             : Task.FromResult(new SheetRun(false, "This engine can't turn inactive items back on. Nothing was made.", ""));
     Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct);
     Task<SheetRun> PostAsync(int sheetId, CancellationToken ct);
+    /// <summary>
+    /// Turns one switched-off item back on (Set-EsItemActive.ps1 -Upc X: Inactive Items tab, OCR row check, Reactivate
+    /// pressed by name). <see cref="SheetRun.Reactivated"/> holds the UPC when it worked or was already active.
+    /// </summary>
+    Task<SheetRun> ReactivateAsync(long upc, CancellationToken ct) =>
+        Task.FromResult(new SheetRun(false, "This engine can't turn items back on. Nothing was changed.", ""));
 }
 
 public static class CountsCsv
@@ -409,7 +417,12 @@ public sealed class StockCounts
         if (reactivate.Count > 0) _log?.Info($"Making a stock sheet; turning {reactivate.Count} inactive item(s) back on first: {string.Join(", ", reactivate)}.");
         var run = await RunEngineAsync(reactivate.Count > 0 ? "Turning items back on, then making the stock sheet" : "Making the stock sheet",
             () => _executor.CreateSheetAsync(csv, comment, reactivate, ct)).ConfigureAwait(false);
-        if (run.Reactivated.Count > 0) _log?.Info($"Turned back on in eStream: {string.Join(", ", run.Reactivated)}.");
+        if (run.Reactivated.Count > 0)
+        {
+            _log?.Info($"Turned back on in eStream: {string.Join(", ", run.Reactivated)}.");
+            try { await _lookup.Cache.SetInactiveAsync(run.Reactivated, inactive: false, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log?.Error("Updating the item cache after turning items back on failed", ex); }
+        }
         if (run.NotReactivated.Count > 0) _log?.Warn($"NOT turned back on (left off the sheet): {string.Join(", ", run.NotReactivated)}.");
         if (!run.Ok && run.SheetId is null) return run;
         // Items that couldn't be turned back on aren't on the sheet: the record holds what is.
@@ -522,7 +535,7 @@ public sealed class StockCounts
         StockSheetRecord? s;
         lock (_gate) s = _sheets.FirstOrDefault(x => x.SheetId == id);
         if (s is null) return $"Sheet {id} wasn't made by this app, so it can't be posted here.";
-        if (s.Posted) return $"Sheet {id} was already posted on {s.PostedTime:MMM d}.";
+        if (s.Posted) return s.PostedInEStream ? $"Sheet {id} is already posted (closed in eStream)." : $"Sheet {id} was already posted on {s.PostedTime:MMM d}.";
         if (s.Gone) return $"Sheet {id} isn't in eStream any more (it was deleted there).";
         if (s.Failed) return $"Sheet {id} isn't right ({s.Problem.TrimEnd('.')}). Don't post it: delete it in eStream.";
         if (s.CountsCsv is { Length: > 0 } csv && CountsCsv.Parse(csv).Rows is { Count: > 0 } lines && lines.Sum(l => l.Count) == 0)
@@ -532,8 +545,8 @@ public sealed class StockCounts
     }
 
     /// <summary>
-    /// Marks the app's unposted sheets that aren't in eStream any more (read-only SQL). Errors are only logged:
-    /// this is a convenience, never a reason to stop.
+    /// Marks the app's unposted sheets that aren't in eStream any more, and those posted (closed) in eStream itself
+    /// (read-only SQL). Errors are only logged: this is a convenience, never a reason to stop.
     /// </summary>
     public async Task CheckSheetsStillInEStreamAsync(CancellationToken ct = default)
     {
@@ -541,11 +554,11 @@ public sealed class StockCounts
         List<StockSheetRecord> ours;
         lock (_gate) ours = _sheets.Where(s => s.SheetId is not null && !s.Posted && !s.Gone && !s.IsMock).ToList();
         if (ours.Count == 0) return;
-        IReadOnlySet<int> inEStream;
+        IReadOnlyDictionary<int, bool> inEStream;
         try
         {
             // Just the app's own sheet numbers: quick, so a sheet deleted in eStream shows on the next tab switch.
-            inEStream = await _lookup.Repository.GetStockSheetIdsAsync(ours.Select(s => s.SheetId!.Value).ToList(), ct).ConfigureAwait(false);
+            inEStream = await _lookup.Repository.GetStockSheetStatesAsync(ours.Select(s => s.SheetId!.Value).ToList(), ct).ConfigureAwait(false);
             // None found at all: make sure the table isn't simply empty or unreadable before calling them all deleted.
             if (inEStream.Count == 0
                 && (await _lookup.Repository.GetStockSheetsAsync(includeClosed: true, ct).ConfigureAwait(false)).Count == 0) return;
@@ -555,12 +568,18 @@ public sealed class StockCounts
             _log?.Error("Checking the app's stock sheets in eStream failed", ex);
             return;
         }
-        var gone = ours.Where(s => !inEStream.Contains(s.SheetId!.Value)).Select(s => s.SheetId!.Value).ToHashSet();
-        if (gone.Count == 0) return;
+        var gone = ours.Where(s => !inEStream.ContainsKey(s.SheetId!.Value)).Select(s => s.SheetId!.Value).ToHashSet();
+        var closed = ours.Where(s => inEStream.TryGetValue(s.SheetId!.Value, out var c) && c).Select(s => s.SheetId!.Value).ToHashSet();
+        if (gone.Count == 0 && closed.Count == 0) return;
         lock (_gate)
             for (int i = 0; i < _sheets.Count; i++)
-                if (_sheets[i].SheetId is int id && gone.Contains(id) && !_sheets[i].Posted) _sheets[i] = _sheets[i] with { Gone = true };
-        _log?.Info($"Stock sheets no longer in eStream (deleted there): {string.Join(", ", gone)}.");
+            {
+                if (_sheets[i].SheetId is not int id || _sheets[i].Posted) continue;
+                if (gone.Contains(id)) _sheets[i] = _sheets[i] with { Gone = true };
+                else if (closed.Contains(id)) _sheets[i] = _sheets[i] with { Posted = true, PostedInEStream = true };
+            }
+        if (gone.Count > 0) _log?.Info($"Stock sheets no longer in eStream (deleted there): {string.Join(", ", gone)}.");
+        if (closed.Count > 0) _log?.Info($"Stock sheets posted in eStream itself (not from the app): {string.Join(", ", closed)}.");
         SaveRegistry();
         Raise();
     }
@@ -582,6 +601,23 @@ public sealed class StockCounts
             if (item is null || !item.Description.TrimStart().StartsWith("ZZ TEST", StringComparison.OrdinalIgnoreCase)) return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// Turns one switched-off item back on in eStream (the owner said yes). The register has it ~3-5 minutes later
+    /// (eStream Server copies Inventory.Inactive to Products). The item cache is updated straight away.
+    /// </summary>
+    public async Task<SheetRun> ReactivateAsync(long upc, string description, CancellationToken ct = default)
+    {
+        _log?.Info($"Turning {upc} {description.Trim()} back on in eStream (owner said yes).");
+        var run = await RunEngineAsync($"Turning {description.Trim()} back on", () => _executor.ReactivateAsync(upc, ct)).ConfigureAwait(false);
+        _log?.Info($"Turn back on {upc}: {(run.Reactivated.Contains(upc) ? "ON" : "NOT turned on")}. {run.Message}");
+        if (run.Reactivated.Contains(upc))
+        {
+            try { await _lookup.Cache.SetInactiveAsync([upc], inactive: false, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _log?.Error("Updating the item cache after turning an item back on failed", ex); }
+        }
+        return run;
     }
 
     /// <summary>POST step 1: the engine's dry run (shows what would change). Changes nothing.</summary>

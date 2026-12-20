@@ -54,7 +54,8 @@ public partial class MainWindow : Window
         {
             if (e.Source == Tabs && Tabs.SelectedIndex == HistoryTab && vm.History is not null) await vm.History.Refresh();
             // A sheet the owner deleted in eStream shows "deleted in eStream" (and Delete…) without restarting the app.
-            if (e.Source == Tabs && Tabs.SelectedIndex == CountsTab && vm.Counts is not null) await vm.Counts.RecheckSheetsAsync();
+            // Hand-off 10: also on the Building tab, so a receipt whose sheet was posted in eStream itself loses its Post button.
+            if (e.Source == Tabs && Tabs.SelectedIndex is CountsTab or PendingTab && vm.Counts is not null) await vm.Counts.RecheckSheetsAsync();
         };
         vm.ShowResult = (title, text, level) => Box(text, title, MessageBoxButton.OK,
             level switch { StatusLevel.Ok => MessageBoxImage.Information, StatusLevel.Bad => MessageBoxImage.Error, _ => MessageBoxImage.Warning },
@@ -545,10 +546,16 @@ public partial class MainWindow : Window
         return d as T;
     }
 
-    /// <summary>A message box in front of eStream (the scripts leave eStream in front).</summary>
+    /// <summary>
+    /// A message box in front of eStream (the scripts leave eStream in front). Hand-off 10: when Windows refused the
+    /// focus, the Yes/No sat BEHIND eStream; while the window is Topmost its owned message box is on top too.
+    /// </summary>
     private MessageBoxResult Box(string text, string title, MessageBoxButton buttons, MessageBoxImage image, MessageBoxResult result = MessageBoxResult.None)
     {
         WindowFocus.BringToFront(this);
-        return MessageBox.Show(this, text, title, buttons, image, result);
+        var wasTopmost = Topmost;
+        Topmost = true;
+        try { return MessageBox.Show(this, text, title, buttons, image, result); }
+        finally { Topmost = wasTopmost; }
     }
 }

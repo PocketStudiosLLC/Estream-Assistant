@@ -54,6 +54,17 @@ public sealed class MockStockSheetExecutor(IItemRepository repo) : IStockSheetEx
         return run with { Reactivated = back, NotReactivated = notBack };
     }
 
+    /// <summary>Mock Set-EsItemActive: the sample item is switched back on.</summary>
+    public async Task<SheetRun> ReactivateAsync(long upc, CancellationToken ct)
+    {
+        await Task.Delay(Delay, ct).ConfigureAwait(false);
+        var item = await repo.GetByBarcodeAsync(upc, ct).ConfigureAwait(false);
+        if (item is null) return new(false, $"RESULT Skipped {upc} - not in Inventory (simulated)", "");
+        if (!item.Inactive) return new(true, $"RESULT Skipped {upc} {item.Description} - already active (simulated)", "") { Reactivated = [upc] };
+        if (repo is MockItemRepository mock) mock.SimulateEngineSave(item with { Inactive = false, LastUpdated = DateTime.Now });
+        return new(true, $"RESULT Activated {upc} {item.Description} (simulated)", "") { Reactivated = [upc] };
+    }
+
     public async Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct)
     {
         await Task.Delay(Delay, ct).ConfigureAwait(false);
@@ -156,6 +167,32 @@ public sealed partial class PowerShellStockSheetExecutor(string engineFolder, st
 
     [GeneratedRegex(@"RESULT\s+(?:Activated\s+0*(\d{4,14})\b|Skipped\s+0*(\d{4,14})\b[^\r\n]*already active)", RegexOptions.IgnoreCase)]
     private static partial Regex ActivatedPattern();
+
+    public TimeSpan ReactivateTimeout { get; init; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// Set-EsItemActive.ps1 -Upc X (inactive-report 5a, OCR fix hand-off 10 1B): last line
+    /// "RESULT Activated|Skipped|DryRun|Unverified|Failed &lt;upc&gt; &lt;desc&gt; - &lt;msg&gt;", exit 0 Activated/Skipped/DryRun.
+    /// Not cancellable once started (it presses Reactivate in eStream).
+    /// </summary>
+    public async Task<SheetRun> ReactivateAsync(long upc, CancellationToken ct)
+    {
+        var run = await EngineScripts.RunAsync(engineFolder, "Set-EsItemActive.ps1", ["-Upc", upc.ToString(CultureInfo.InvariantCulture)],
+            ReactivateTimeout, CancellationToken.None, log).ConfigureAwait(false);
+        return ToReactivateRun(run, upc);
+    }
+
+    internal static SheetRun ToReactivateRun(ScriptRun run, long upc)
+    {
+        if (run.Exit == -1 && !run.TimedOut) return new(false, run.Output, "");
+        if (run.TimedOut) return new(false, "Turning the item back on took too long and was stopped. Check eStream's Item List (click Active Items).", run.Output);
+        var result = run.Output.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RESULT ", StringComparison.OrdinalIgnoreCase));
+        var on = Reactivated(run.Output, [upc]);
+        var text = result is null ? ScriptRunner.LastLine(run.Output) : result["RESULT ".Length..].Trim();
+        return on.Count > 0
+            ? new(true, text, run.Output) { Reactivated = on }
+            : new(false, $"Not turned back on: {text}", run.Output) { NotReactivated = [upc] };
+    }
 
     public async Task<SheetRun> PostDryRunAsync(int sheetId, CancellationToken ct)
     {

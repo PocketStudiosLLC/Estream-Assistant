@@ -476,20 +476,21 @@ public sealed partial class SqlItemRepository : IItemRepository
         return list;
     }
 
-    public async Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    public async Task<IReadOnlyDictionary<int, bool>> GetStockSheetStatesAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
     {
-        var found = new HashSet<int>();
+        var found = new Dictionary<int, bool>();
         var list = ids.Distinct().Take(500).ToList();
         if (list.Count == 0) return found;
         await EnsureStockSheetTablesAsync(ct).ConfigureAwait(false);
         // Hand-off 8: the full list (with line counts) took ~30 s, so a deleted sheet showed late. This only looks up the ids.
-        var sql = "SELECT s.StockSheetID Id FROM StockSheets s WHERE s.StockSheetID IN ("
+        // Hand-off 10: sheets posted in eStream itself (not from the app) still showed Post, so SheetClosed comes too.
+        var sql = "SELECT s.StockSheetID Id, s.SheetClosed Closed FROM StockSheets s WHERE s.StockSheetID IN ("
                   + string.Join(",", list.Select((_, i) => "@p" + i.ToString(CultureInfo.InvariantCulture))) + ")";
         await QueryAsync(sql, cmd =>
         {
             for (int i = 0; i < list.Count; i++)
                 cmd.Parameters.Add(new SqlParameter("@p" + i.ToString(CultureInfo.InvariantCulture), SqlDbType.Int) { Value = list[i] });
-        }, r => found.Add((int)Dec(r, "Id")), ct).ConfigureAwait(false);
+        }, r => found[(int)Dec(r, "Id")] = IsSet(r["Closed"]), ct).ConfigureAwait(false);
         return found;
     }
 

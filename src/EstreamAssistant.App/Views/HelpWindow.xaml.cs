@@ -105,9 +105,10 @@ public partial class HelpWindow : Window
         {
             Steps =
             [
-                "When you press Make stock sheet…, the app lists any receipt items that are switched off in eStream.",
-                "Yes: the app turns them back on first (about 20 seconds each), then makes the sheet. The register has them about 3 minutes later.",
-                "No: those items are left off the sheet.",
+                "Scan it: the item box says \"Switched off in eStream\". Press Turn back on…, then Yes. Don't touch the mouse or keyboard for about 20 seconds.",
+                "On a receipt: Make stock sheet… turns switched-off items back on first, then makes the sheet. The confirm window lists them.",
+                "The register has them about 3 to 5 minutes later.",
+                "If it fails: eStream Item List > Inactive Items tab, search the UPC, click its row, press Reactivate (NOT Delete ALL next to it).",
             ],
         },
         new("Order from a supplier",
@@ -221,7 +222,7 @@ public partial class HelpWindow : Window
             "The four buttons: Add ticked to changes, Also set a new price, Export CSV… (a file only) and Make stock sheet….",
             []),
         new("Building tab: the item box and Pending changes",
-            "Scan a barcode: the item box pops up in the middle with the item's cost, price, stock, min/max, sales and when it was last received. Close or Esc puts it away; the next scan brings it back. INACTIVE means it won't ring up. " +
+            "Scan a barcode: the item box pops up in the middle with the item's cost, price, stock, min/max, sales and when it was last received. Close or Esc puts it away; the next scan brings it back. INACTIVE means it won't ring up: press Turn back on…. " +
             "Change… adds a change; New item… makes a barcode eStream doesn't know. " +
             "Pending changes (bottom right) holds every change waiting to go in: Edit or × a row, Run to check without saving, SAVE to put them in eStream, Clear to empty the list. " +
             "A big price jump needs Allow large change… on its row.",

@@ -168,7 +168,8 @@ public static class ReceiptQuestions
         }
         var units = item.PacksPerCase * item.UnitsPerPack;
         var checks = l.Warnings.Where(w => IsStockWarning(w, units)).ToList();
-        if (l.Status == ReceiptLineStatus.Check && !l.Input.Confirmed && l.Input.Units is null && checks.Count > 0)
+        // Hand-off 10: a switched-off row skipped this, so TEST G (1 × 12) qty 2 went on the sheet as 24 units.
+        if (l.Status is ReceiptLineStatus.Check or ReceiptLineStatus.Inactive && !l.Input.Confirmed && l.Input.Units is null && checks.Count > 0)
             return new(l.Number, QuestionKind.Confirm,
                 $"Check {row}: {name} adds {N(l.ReceivedUnits.Value)} unit{(l.ReceivedUnits == 1 ? "" : "s")}. Is that right?",
                 string.Join(" ", checks) + " If it's wrong, type the units that came in.");

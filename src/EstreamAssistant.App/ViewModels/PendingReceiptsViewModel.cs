@@ -107,7 +107,7 @@ public sealed partial class SavedRowViewModel(ReceiptLine line, ReceiptQuestion?
     public string ItemText => Line.Item is { } i ? $"{i.Description}  (UPC {i.Upc})" : "";
     public string StockText => onSheet.Yes ? $"On stock sheet {onSheet.Sheet?.ToString(CultureInfo.InvariantCulture) ?? "(number unknown)"}"
         : Line.Input.Skipped ? "Left out"
-        : Line.ReceivedUnits is { } r ? (Line.Status == ReceiptLineStatus.Inactive ? "Switched off in eStream (won't ring up). Make stock sheet asks to turn it back on. " : "")
+        : Line.ReceivedUnits is { } r ? (Line.Status == ReceiptLineStatus.Inactive ? "Switched off in eStream (won't ring up). Make stock sheet turns it back on first. " : "")
           + $"Adds {r.ToString("0.##", CultureInfo.InvariantCulture)} unit{(r == 1 ? "" : "s")}"
           + (Line.ReceivedMath.Contains('×') || Line.ReceivedMath.Contains("owner") ? $" ({Line.ReceivedMath})" : "")
         : "";
@@ -1077,8 +1077,8 @@ public sealed partial class PendingReceiptsViewModel : ObservableObject
             return;
         var session = _session;
         // Inactive-report (2026-12-19): an item switched off in eStream can't ring up, and the sheet script leaves it out.
-        // The owner decides: turn it back on first (New-EsStockSheet -Reactivate), or leave it off the sheet.
-        var reactivate = ReceiptReactivation.Ask(session.Lines, ready, Confirm, _log);
+        // Hand-off 10, owner: "always turn it back on" (New-EsStockSheet -Reactivate). The confirmation lists them.
+        var reactivate = ReceiptReactivation.Plan(session.Lines, ready, _log);
         if (!reactivate.Yes) ready = ready.Except(reactivate.Lines).ToList();
         if (ready.Count == 0) { Status = "No stock sheet made: the only ready rows are switched off in eStream."; return; }
         var (run, rc) = await Task.Run(() => session.MakeStockSheetAsync(_counts, ready, reactivate: reactivate.Yes));

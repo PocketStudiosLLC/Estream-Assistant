@@ -29,6 +29,7 @@ public sealed partial class MainViewModel
         if (counts is not null) counts.Changed += (_, _) => OnUi(() =>
         {
             ReceiptStockSheetCommand.NotifyCanExecuteChanged();
+            TurnBackOnCommand.NotifyCanExecuteChanged();
             DropPicturesIfDone();
         });
         _ingest = ingest;
@@ -386,7 +387,7 @@ public sealed partial class MainViewModel
         var onSheet = receipt.LinesOnStockSheets;
         var candidates = receipt.Lines.Where(l => !onSheet.ContainsKey(l.Number) && !l.Input.Skipped && l.Item is not null && l.ReceivedUnits > 0)
             .Select(l => l.Number).ToList();
-        var reactivate = ReceiptReactivation.Ask(receipt.Lines, candidates, Confirm, _log);
+        var reactivate = ReceiptReactivation.Plan(receipt.Lines, candidates, _log);
         var (run, rc) = await Task.Run(() => receipt.MakeStockSheetAsync(_counts, [], reactivate: reactivate.Yes));
         var text = run.Message;
         if (run.Ok && run.SheetId is int id)
@@ -480,4 +481,44 @@ public sealed partial class MainViewModel
     private static bool IsInFolder(string path, string folder) =>
         string.Equals(Path.GetDirectoryName(Path.GetFullPath(path))?.TrimEnd('\\', '/'),
             Path.GetFullPath(folder).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The item box's Turn back on: only for a switched-off item, and only when eStream is free.</summary>
+    public bool CanTurnBackOn => CurrentItem?.IsInactive == true && _counts is { IsRunning: false } && !IsWorking;
+
+    /// <summary>
+    /// Turn back on (inactive-report APP FIX PLAN 3, hand-off 10): a scanned item that is switched off in eStream can't
+    /// ring up at the register. After the owner's yes, Set-EsItemActive.ps1 turns it back on (~15-25 s; the register
+    /// has it ~3-5 minutes later). Never without the yes.
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanTurnBackOn))]
+    private async Task TurnBackOn()
+    {
+        if (_counts is null || CurrentItem?.Item is not { Inactive: true } item) return;
+        var name = item.Description.Trim();
+        if (!Confirm("Turn back on in eStream",
+                $"{name} (UPC {item.Upc}) is switched off (inactive) in eStream, so it can't ring up at the register.\n\n" +
+                "Turn it back on?\n\nThe app clicks eStream's Item List > Inactive Items > Reactivate for this one item (about 20 seconds). " +
+                "Don't touch the mouse or keyboard while it runs. The register has it about 3 to 5 minutes later."))
+        {
+            _log.Info($"Owner answered NO to turning {item.Upc} back on.");
+            return;
+        }
+        _log.Info($"Owner answered YES to turning {item.Upc} back on.");
+        Add(FeedKind.App, $"Turning {name} back on in eStream… Don't touch the mouse or keyboard.");
+        var run = await Task.Run(() => _counts.ReactivateAsync(item.Upc, item.Description));
+        if (run.Reactivated.Contains(item.Upc))
+        {
+            Add(FeedKind.App, $"{name} is turned back on in eStream. The register has it in about 3 to 5 minutes.");
+            ShowResult?.Invoke("Turned back on", $"TURNED BACK ON: {name}\n\nIt rings up at the register in about 3 to 5 minutes.", StatusLevel.Ok);
+            await ShowItemCardAsync(item.Upc.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        else
+        {
+            Add(FeedKind.Error, $"{name} was NOT turned back on. {run.Message}");
+            ShowResult?.Invoke("NOT turned back on",
+                $"NOT turned back on: {name}\n\n{run.Message}\n\nTurn it on by hand: eStream Item List > Inactive Items tab, search the UPC, click its row, " +
+                "press Reactivate (NOT Delete ALL next to it).", StatusLevel.Bad);
+        }
+        BringToFrontRequested?.Invoke(this, EventArgs.Empty);
+    }
 }

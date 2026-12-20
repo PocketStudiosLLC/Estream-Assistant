@@ -254,7 +254,7 @@
                                             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding Detail}" FontSize="12" Foreground="{StaticResource Muted}" TextWrapping="Wrap" />
                                             <!-- A made, unposted sheet: Post (green, left) beside "Stock sheet made". Same guarded POST as Stock counts. -->
-                                            <StackPanel Orientation="Horizontal" Margin="0,3,0,0" HorizontalAlignment="Left">
+                                            <WrapPanel Orientation="Horizontal" Margin="0,3,0,0" HorizontalAlignment="Left">
                                                 <Button Content="Post" Style="{StaticResource SaveButton}" MinWidth="0" Padding="12,1" MinHeight="0" FontSize="12"
                                                         Margin="0,0,6,0" VerticalAlignment="Center"
                                                         Visibility="{Binding CanPost, Converter={StaticResource Visible}}" ToolTip="{Binding PostToolTip}"
@@ -262,9 +262,9 @@
                                                         CommandParameter="{Binding}" />
                                                 <Border CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
                                                         Background="{Binding Level, Converter={StaticResource StatusBrush}}">
-                                                    <TextBlock Text="{Binding StateText}" Foreground="#16181B" FontWeight="SemiBold" FontSize="12" />
+                                                    <TextBlock Text="{Binding StateText}" Foreground="#16181B" FontWeight="SemiBold" FontSize="12" TextWrapping="Wrap" />
                                                 </Border>
-                                            </StackPanel>
+                                            </WrapPanel>
                                         </StackPanel>
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
@@ -491,19 +491,25 @@
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="Auto" />
                                 </Grid.RowDefinitions>
-                                <Button Grid.Row="0" Grid.Column="0" Content="Add ticked to changes" Command="{Binding StageTickedCommand}" Margin="0,0,3,6"
+                                <Button Grid.Row="0" Grid.Column="0" Command="{Binding StageTickedCommand}" Margin="0,0,3,6"
                                         HorizontalAlignment="Stretch" ToolTipService.ShowOnDisabled="True"
-                                        ToolTip="Updates the cost in eStream for the rows with a tick. They go to Pending changes first; nothing changes until you press SAVE." />
+                                        ToolTip="Updates the cost in eStream for the rows with a tick. They go to Pending changes first; nothing changes until you press SAVE.">
+                                    <TextBlock Text="Add ticked to changes" TextWrapping="Wrap" TextAlignment="Center" />
+                                </Button>
                                 <CheckBox Grid.Row="0" Grid.Column="1" IsChecked="{Binding StagePrices}" VerticalAlignment="Center" FontSize="13" Margin="6,0,0,6"
                                           ToolTip="Also sets a new price from the new cost (the margin in Settings > Pricing)">
                                     <TextBlock Text="Also set a new price" TextWrapping="Wrap" />
                                 </CheckBox>
-                                <Button Grid.Row="1" Grid.Column="0" Content="Export CSV…" Command="{Binding ExportCsvCommand}" Margin="0,0,3,0"
+                                <Button Grid.Row="1" Grid.Column="0" Command="{Binding ExportCsvCommand}" Margin="0,0,3,0"
                                         HorizontalAlignment="Stretch" ToolTipService.ShowOnDisabled="True"
-                                        ToolTip="Save the ready rows' stock sheet (UPC,Count: on hand + received) as a CSV file. It doesn't make a sheet in eStream." />
-                                <Button Grid.Row="1" Grid.Column="1" Content="Make stock sheet…" Command="{Binding MakeStockSheetCommand}" Style="{StaticResource PrimaryButton}" Margin="3,0,0,0"
+                                        ToolTip="Save the ready rows' stock sheet (UPC,Count: on hand + received) as a CSV file. It doesn't make a sheet in eStream.">
+                                    <TextBlock Text="Export CSV…" TextWrapping="Wrap" TextAlignment="Center" />
+                                </Button>
+                                <Button Grid.Row="1" Grid.Column="1" Command="{Binding MakeStockSheetCommand}" Style="{StaticResource PrimaryButton}" Margin="3,0,0,0"
                                         HorizontalAlignment="Stretch" ToolTipService.ShowOnDisabled="True"
-                                        ToolTip="Makes a stock sheet with on hand + the units received for the ready rows (asks first). The stock changes when you post it on the Stock counts tab. Nothing here uses Claude." />
+                                        ToolTip="Makes a stock sheet with on hand + the units received for the ready rows (asks first). Switched-off items are turned back on first. The stock changes when you post it. Nothing here uses Claude.">
+                                    <TextBlock Text="Make stock sheet…" TextWrapping="Wrap" TextAlignment="Center" />
+                                </Button>
                             </Grid>
                             <!-- The question scrolls when the card runs out of height, instead of going under the buttons -->
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -602,7 +608,8 @@
                                     <Button Content="Clear" Command="{Binding ClearPendingCommand}" Padding="10,2" MinHeight="28" FontSize="13" Margin="6,0,0,0"
                                             ToolTip="Remove every change from the list" />
                                 </StackPanel>
-                                <TextBlock Text="{Binding PendingRows.Count, StringFormat=PENDING CHANGES ({0})}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0" />
+                                <TextBlock Text="{Binding PendingRows.Count, StringFormat=PENDING CHANGES ({0})}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" Margin="0"
+                                           TextWrapping="Wrap" />
                             </DockPanel>
                             <DockPanel DockPanel.Dock="Top" Margin="0,6,0,0" Visibility="{Binding DryRunSummary, Converter={StaticResource Visible}}">
                                 <Ellipse Style="{StaticResource StatusDot}" Fill="{Binding DryRunLevel, Converter={StaticResource StatusBrush}}" VerticalAlignment="Top" Margin="0,5,6,0" />
@@ -653,8 +660,9 @@
                     </Grid>
 
                     <!-- The item box as a popup in the middle of the tab (owner, 2026-12-19: it gave the question box too little
-                         room). Opens when an item is scanned or looked up; Close or Esc closes it. Not modal: the rest of the tab still works. -->
-                    <Border Grid.ColumnSpan="3" HorizontalAlignment="Center" VerticalAlignment="Center" Width="820" MaxWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=Grid}}"
+                         room). Opens when an item is scanned or looked up; Close or Esc closes it. Not modal: the rest of the tab still works.
+                         Hand-off 10: it covered the question's answer box and OK, so it only spans the receipt list and the receipt. -->
+                    <Border Grid.ColumnSpan="2" HorizontalAlignment="Stretch" VerticalAlignment="Center" MaxWidth="820"
                             Margin="24" CornerRadius="10" BorderThickness="2" BorderBrush="{StaticResource Accent}" Background="{StaticResource Panel}"
                             DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
                             Visibility="{Binding ShowItemPopup, Converter={StaticResource Visible}}">
@@ -694,6 +702,15 @@
                                                     <TextBlock Text="INACTIVE" Foreground="White" FontWeight="Bold" FontSize="12" />
                                                 </Border>
                                                 <TextBlock Text="{Binding Description}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            </DockPanel>
+                                            <!-- Switched off in eStream: it can't ring up. Turn back on (asks first; Set-EsItemActive.ps1). -->
+                                            <DockPanel Margin="0,4,0,4" Visibility="{Binding IsInactive, Converter={StaticResource Visible}}">
+                                                <Button DockPanel.Dock="Right" Content="Turn back on…" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                                        Command="{Binding DataContext.TurnBackOnCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        ToolTipService.ShowOnDisabled="True"
+                                                        ToolTip="Turns this item back on in eStream (Inactive Items > Reactivate). Asks first. The register has it 3 to 5 minutes later." />
+                                                <TextBlock Text="Switched off in eStream: it won't ring up at the register." FontSize="15" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Warning}" VerticalAlignment="Center" TextWrapping="Wrap" />
                                             </DockPanel>
                                             <TextBlock Text="{Binding UpcText, StringFormat=UPC {0}}" Foreground="{StaticResource Muted}" Margin="0,2,0,8" />
                                             <TextBlock Text="{Binding PriceText}" FontSize="30" FontWeight="Bold" Foreground="{StaticResource AccentText}" Margin="0,0,0,8"
@@ -931,7 +948,7 @@
                                                                     CommandParameter="{Binding}" />
                                                             <Button Content="Post…" Style="{StaticResource SaveButton}" MinWidth="80" Padding="10,3"
                                                                     IsEnabled="{Binding CanPost}" ToolTipService.ShowOnDisabled="True" ToolTip="{Binding PostToolTip}"
-                                                                    Visibility="{Binding IsPosted, Converter={StaticResource Hidden}}"
+                                                                    Visibility="{Binding ShowPost, Converter={StaticResource Visible}}"
                                                                     Command="{Binding DataContext.Counts.PostCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                                     CommandParameter="{Binding}" />
                                                             <Button Content="Delete…" Padding="10,3" Margin="6,0,0,0"

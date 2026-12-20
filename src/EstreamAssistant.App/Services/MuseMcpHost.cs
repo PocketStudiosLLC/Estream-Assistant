@@ -266,7 +266,8 @@ public sealed class MuseMcpHost(AppLog log, TailscaleServe? tailscale = null) : 
     private static async Task WriteAsync(HttpContext ctx, int status, JsonObject body)
     {
         ctx.Response.StatusCode = status;
-        ctx.Response.ContentType = "application/json";
+        // Hand-off 10: without a charset, PowerShell read "·" as "Â·".
+        ctx.Response.ContentType = "application/json; charset=utf-8";
         await ctx.Response.WriteAsync(body.ToJsonString(MuseMcpServer.Plain), ctx.RequestAborted).ConfigureAwait(false);
     }
 }

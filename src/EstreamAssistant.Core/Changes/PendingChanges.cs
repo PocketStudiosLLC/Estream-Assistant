@@ -343,6 +343,7 @@ public sealed class PendingChanges
             var runError = itemError ?? batchError ?? newError;
             bool passed = itemError is null && batchError is null && newError is null && ok > 0 && bad == 0;
             var summary = runError ?? $"Dry run: {ok} OK, {skipped} skipped, {bad} failed."
+                + (SaveHeadline.SharedProblem(final) is { } shared ? $" {shared}" : "")
                 + (batchRows.Count > 0 ? $" {batchRows.Count} price change{(batchRows.Count == 1 ? "" : "s")} go{(batchRows.Count == 1 ? "es" : "")} through one eStream price batch." : "");
 
             lock (_gate)

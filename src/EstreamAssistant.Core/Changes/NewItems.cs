@@ -30,7 +30,7 @@ public static class NewItemValidator
         if (lookup.Item is { } there)
             return Skip(lookup.MatchedBy is { Kind: not UpcCandidateKind.Exact }
                 ? $"eStream already has {there.Description.Trim()} under {there.Upc} (the same barcode {(lookup.MatchedBy.Kind == UpcCandidateKind.WithoutLastDigit ? "without" : "with")} its check digit). Use that item."
-                : $"Already in eStream: {there.Description.Trim()}{(there.Inactive ? " (inactive: turn it back on in eStream's Inactive Items)" : "")}. Change it instead of making it.");
+                : $"Already in eStream: {there.Description.Trim()}{(there.Inactive ? " (switched off in eStream: scan it and press Turn back on)" : "")}. Change it instead of making it.");
 
         if (BarcodeProblem(UpcNormalizer.Normalize(req.Upc)) is { } bad) return Skip(bad);
 

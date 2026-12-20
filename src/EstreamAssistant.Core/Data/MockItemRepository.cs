@@ -328,10 +328,10 @@ public sealed class MockItemRepository : IItemRepository
         return Sheets.Where(s => ids.Contains(s.Id)).ToList();
     }
 
-    public async Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
+    public async Task<IReadOnlyDictionary<int, bool>> GetStockSheetStatesAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default)
     {
         await Task.Delay(Delay, ct).ConfigureAwait(false);
-        return Sheets.Select(s => s.Id).Where(ids.Contains).ToHashSet();
+        return Sheets.Where(s => ids.Contains(s.Id)).ToDictionary(s => s.Id, s => s.Closed);
     }
 
     public async Task<IReadOnlyList<StockSheetLine>> GetStockSheetLinesAsync(int sheetId, CancellationToken ct = default)

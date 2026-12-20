@@ -34,7 +34,7 @@ public static class ChangeValidator
     public static ValidationResult Validate(Item? item, ChangeRequest req, CodeTables codes, bool force)
     {
         if (item is null) return Skip("Not in eStream. New items have to be added in eStream by hand.");
-        if (item.Inactive) return Skip("The item is inactive, so it can't be changed.");
+        if (item.Inactive) return Skip("The item is inactive (switched off in eStream), so it can't be changed. Scan it and press Turn back on first.");
 
         var fields = new List<FieldChange>();
         var large = new List<string>();

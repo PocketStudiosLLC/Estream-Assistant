@@ -18,6 +18,7 @@ public sealed class NameCache
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private volatile FuzzyMatcher _matcher = new([]);
     private volatile Dictionary<long, ItemName> _byUpc = [];
+    private volatile IReadOnlyList<ItemName> _items = [];
 
     public NameCache(string path) => _path = path;
 
@@ -69,9 +70,34 @@ public sealed class NameCache
         }
     }
 
+    /// <summary>
+    /// Marks these items active (or inactive) in the cache and saves it, without a full refresh. Hand-off 10: after
+    /// an item was turned back on, the cache still said inactive for hours (until the 12 h refresh).
+    /// </summary>
+    public async Task SetInactiveAsync(IReadOnlyCollection<long> upcs, bool inactive, CancellationToken ct = default)
+    {
+        if (upcs.Count == 0) return;
+        await _refreshLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var items = _items;
+            if (!items.Any(i => upcs.Contains(i.Upc) && i.Inactive != inactive)) return;
+            var updated = items.Select(i => upcs.Contains(i.Upc) && i.Inactive != inactive ? i with { Inactive = inactive } : i).ToList();
+            var refreshed = LastRefreshedUtc ?? DateTime.UtcNow;
+            var source = Source ?? "";
+            Set(updated, refreshed, source);
+            await SaveAsync(new CacheFile(refreshed, source, updated), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+    }
+
     private void Set(IEnumerable<ItemName> items, DateTime refreshedUtc, string source)
     {
-        var list = items as IReadOnlyCollection<ItemName> ?? items.ToList();
+        var list = items as IReadOnlyList<ItemName> ?? items.ToList();
+        _items = list;
         _matcher = new FuzzyMatcher(list);
         var byUpc = new Dictionary<long, ItemName>(list.Count);
         foreach (var i in list) byUpc.TryAdd(i.Upc, i);

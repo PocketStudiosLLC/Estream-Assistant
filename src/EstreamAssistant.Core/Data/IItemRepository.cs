@@ -40,8 +40,11 @@ public interface IItemRepository
     /// <summary>Stock sheet headers, open ones first, newest first.</summary>
     Task<IReadOnlyList<StockSheetInfo>> GetStockSheetsAsync(bool includeClosed, CancellationToken ct = default);
 
-    /// <summary>Which of <paramref name="ids"/> are stock sheets in eStream (open or closed). A quick check: no line counts.</summary>
-    Task<IReadOnlySet<int>> GetStockSheetIdsAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default);
+    /// <summary>
+    /// Which of <paramref name="ids"/> are stock sheets in eStream, and whether each is closed (posted). Ids not in
+    /// eStream are left out. A quick check: no line counts.
+    /// </summary>
+    Task<IReadOnlyDictionary<int, bool>> GetStockSheetStatesAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default);
 
     /// <summary>The headers (with line counts) of just these stock sheets; ids not in eStream are left out.</summary>
     Task<IReadOnlyList<StockSheetInfo>> GetStockSheetsByIdAsync(IReadOnlyCollection<int> ids, CancellationToken ct = default);

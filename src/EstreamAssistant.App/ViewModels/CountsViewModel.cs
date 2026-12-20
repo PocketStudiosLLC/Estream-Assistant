@@ -27,12 +27,14 @@ public sealed class SheetViewModel(StockSheetRecord s, string? postBlocked)
     public string Title => (Record.IsMock ? "TEST sheet " : "Sheet ") + (Record.SheetId?.ToString(CultureInfo.InvariantCulture) ?? "(number unknown)");
     public string Detail => $"{Record.Rows} item{(Record.Rows == 1 ? "" : "s")} · made {Record.Created:MMM d, h:mm tt}"
         + (Record.Comment.Length > 0 ? $" · {Record.Comment}" : "")
-        + (Record.Posted ? $" · POSTED {Record.PostedTime:MMM d, h:mm tt}" : "")
+        + (Record.Posted ? (Record.PostedInEStream ? " · POSTED in eStream" : $" · POSTED {Record.PostedTime:MMM d, h:mm tt}") : "")
         + (Record.Gone ? " · deleted in eStream"
             : Record.Failed ? " · NOT RIGHT: don't post, delete it in eStream" : "");
     public bool IsPosted => Record.Posted;
     public bool NeedsNumber => Record.SheetId is null;
     public bool CanPost => postBlocked is null;
+    /// <summary>Post… only for a sheet still open in eStream (hand-off 10: a deleted sheet showed Post… beside Delete…).</summary>
+    public bool ShowPost => !Record.Posted && !Record.Gone;
     /// <summary>Deleted in eStream: Delete… takes it off the app's list.</summary>
     public bool CanDelete => Record.Gone && !Record.Posted;
     public string PostToolTip => postBlocked ?? "Post check first, then type the sheet number to post. NO UNDO.";
